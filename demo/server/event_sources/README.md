@@ -1,10 +1,11 @@
 # i3X Events reference implementation — architecture and build handoff
 
 **Baseline:** unofficial RFC/OpenAPI v0.4.0. **Status:** catalog, publication,
-retrieval, and stable historical query are implemented in the official FastAPI demo
-server with PostgreSQL 16. Reliable subscriptions remain under development, so the
-extension is not advertised through `/info`. No production-conformance claim is
-made. No changes to the v0.4 wire contract.
+retrieval, stable historical query, reliable sync subscriptions, replay/resume, and
+SSE multiplexing are implemented in the official FastAPI demo server with PostgreSQL
+16. `/info` advertises the verified baseline and optional flags when the provider is
+enabled. This is a development reference, not a production-conformance claim. No
+changes were made to the v0.4 wire contract.
 
 ## 1. Components and storage boundaries
 
@@ -23,15 +24,14 @@ variable named by `events.provider.config.dsn_env`; connection strings and secre
 must not be committed to configuration. Provider database work is dispatched off the
 application event loop so the same implementation works on Windows and Linux.
 
-The provider exposes an internal `baseline` readiness flag. `/info` omits
-`capabilities.events` until every mandatory v0.4 baseline operation is implemented
-and verified. Optional flags are then emitted individually. Phase 2 implements
-catalog discovery, declaration discovery, durable idempotent publication, and exact
-occurrence retrieval, but deliberately advertises no event capability until history
-and reliable sync subscriptions are complete.
+The provider exposes an internal `baseline` readiness flag. `/info` omitted
+`capabilities.events` until every mandatory v0.4 baseline operation was implemented
+and verified. The PostgreSQL provider now advertises the baseline plus declarations,
+publication, payload filtering, replay, resume, and SSE streaming.
 
 The implemented HTTP surface is `GET /eventtypes`, `GET /eventdeclarations`,
-`POST /events`, `GET /events/{eventId}`, and `POST /events/query`. Catalog
+`POST /events`, `GET /events/{eventId}`, `POST /events/query`, and all eight
+`/eventsubscriptions` lifecycle/delivery endpoints from the v0.4 contract. Catalog
 administration is not a wire endpoint: startup reconciles the configured JSON fixture
 transactionally while holding the same stream-head gate used by publication. Type
 versions and declaration identity/inheritance fields are immutable; declaration
@@ -83,7 +83,14 @@ silently truncated.
 
 ## 4. Subscription mechanics
 
-Create/register transaction captures committed head H for live (exclusive); replay starts immediately before first retained position whose recordedAt >= requested instant; if requested instant is in the future, retain a recorded-time lower-bound guard until reached (see open issue below). Resume validates authenticated cursor scope, canonical filter, stream identity and retention. Start at trimmed_through only with explicit earliestAvailable and set historyGapAccepted. Mismatch never eligible for fallback. Keep retired registration rows so IDs cannot be reused. Creation and initial registration are atomic. Registration retries return original start/current progress, without allocating another start position. Subscription creation retry idempotency remains outside v0.4.
+Create/register captures committed head H for live (exclusive). Replay starts
+immediately before the first retained position whose `recordedAt` reaches the
+requested instant. A future replay timestamp remains a durable lower-bound guard in
+registration and cursor state across restart/resume. Resume validates cursor scope,
+canonical filter, stream identity, and retention. Only explicit `earliestAvailable`
+may repair a retention gap and sets `historyGapAccepted`. Retired registration IDs
+cannot be reused. Initial registration creation is atomic; equivalent register
+retries preserve the original start and current progress.
 
 For each active registration scan a bounded range of positions strictly greater than acknowledged position (or transient sent position within SSE connection). Read a committed head H and scan in ascending position. Advance a checkpoint only across positions actually examined; do not advance past an undelivered matching event when the response limit is reached. A matching event delivery has its own cursor; after an entire returned batch is processed, checkpoint acknowledges any following examined nonmatches. Empty matches can produce an advancing checkpoint. Persist all issued positions before returning or writing frames; do not infer receipt from socket writes. Bound scanned rows and matching output independently; round-robin registrations for fairness. Reconnect always restarts at ack, not transient send position. Unacknowledged duplicates are allowed; never coalesce.
 
@@ -98,8 +105,10 @@ Migration 002 implements distinct token purposes (`consumption`, `page`,
 tokens bind deployment stream ID, authorization-scope fingerprint, canonical filter
 and query hashes, snapshot boundary, sort key, and expiry. They persist across
 restart, are unguessable, and must be redacted from logs. Never use historical tokens
-as ACK or resume cursors. Phase 4 must define consumption-token retention before
-automatic registry cleanup is enabled.
+as ACK or resume cursors. Migration 003 adds immutable wire filters, start/current
+cursors, future replay guards, retired-ID evidence, and fair dispatch state.
+Consumption cursors remain independent of subscription deletion. Automatic registry
+cleanup stays disabled until its resume and stale-ACK horizon is specified.
 
 Canonical filters normalize only the equivalences specified in RFC 6: selector sets, predicate conjunction sets, default includeDerivedTypes=false and predicates=[], type-version pairs, JSON object member order, `in` set values. Preserve omitted vs empty selectors and ordinary array order. JSON numbers compare mathematically (including 1 and 1.0), distinct from booleans; use exact decimals on parsing to avoid rounding large integers. Validate JSON Pointer syntax and operators. Use one predicate evaluator for query and subscribe first, then push safe filters into SQL as optimization; never apply SQL LIMIT before accounting for rejected candidates. Derived matching follows immutable versioned ancestry, exact typeVersions independently filters. Context matches acceptance-time captured reference IDs, no automatic descendant expansion. PostgreSQL JSONB comparison alone is not a substitute for all wire predicate semantics.
 
@@ -113,24 +122,31 @@ Canonical filters normalize only the equivalences specified in RFC 6: selector s
 | 4 | SSE, checkpoint/gap frames, reconnection and scope checks | Dynamic registration, ACK while streaming, disconnect/restart, missed notification fallback |
 | 5 | Host integration, TLS/auth, retention driver, fault-injection harness | Full live kit, coverage gaps, expired cursors, multi-principal revocation, upstream i3X compatibility |
 
-Fixture data: use conformance kit fixture types and randomized event IDs, test only on disposable DB. Add deterministic concurrency tests using two DB sessions (hold first writer at precommit, assert second blocks; reader cannot see future position; release/rollback and verify). Validate PostgreSQL migration in real DB. Run official merged OpenAPI validator and upstream suite before claiming compliance. Advertise optional flags only after implemented and verified. Initial reference MVP may be sync-only and retention-disabled; no server exists in this package yet.
+Fixture data uses synthetic manufacturing types and randomized event IDs on a
+disposable database. Deterministic publication concurrency, restart/redelivery,
+atomic ACK, cursor mismatch, retention-gap, dynamic SSE registration, and delivery
+lease tests run against PostgreSQL. The merged contract validator, live extension
+kit, and upstream core suite are release gates.
 
 ## 7. Open issues / proposed decisions
 
-- Future replay timestamp: a position-only cursor cannot express the future lower bound across recreated registrations unless that bound is also bound to its effective stream scope/claims. Simpler proposal: reject future replay timestamps explicitly (new normative error mapping would require approval), or retain lower bound in cursor and define resume semantics. Do not silently treat as live. Resolve before replay implementation.
 - Derived type matching, scope changes and catalog evolution: define what invalidates old cursors when an authorization policy changes; new types naturally match future all-version subscriptions but historical reinterpretation is not allowed.
-- Publication lock performance, receipt retention/privacy, issued-token cleanup, catalog pagination, subscription-create idempotency, delivery lease implementation and exact integration with the core i3X server are still open. No trimming in MVP avoids false claims of historical completeness; it is not a production retention plan.
+- Publication lock performance, receipt retention/privacy, issued-token cleanup,
+  catalog pagination, subscription-create idempotency, LISTEN/NOTIFY latency, and
+  production authentication integration remain open. No trimming in MVP avoids
+  false claims of historical completeness; it is not a production retention plan.
 - Application code enforces immutable records, schema validation, ancestry cycles,
   accepted versions, issuance semantics, and authorization. Add least-privilege
-  roles and administrative routines before production deployment. Migrations 001
-  and 002 have been exercised together against a fresh PostgreSQL 16.16 database.
+  roles and administrative routines before production deployment. Migrations 001,
+  002, and 003 have been exercised together against a fresh PostgreSQL 16.16 database.
 
 ## 8. Local semantic checks
 
 From `demo/server`, `python -m pytest -q event_sources/tests` runs the in-memory
 semantic tests. Setting `I3X_EVENTS_TEST_DATABASE_URL` also enables live PostgreSQL
-catalog, publication, concurrency, restart, historical-query, cursor, and HTTP
-integration tests. The companion RFC and OpenAPI remain unchanged v0.4 snapshots.
+catalog, publication, concurrency, restart, historical-query, cursor, sync/ACK,
+replay/resume, SSE, and HTTP integration tests. The companion RFC and OpenAPI remain
+unchanged v0.4 snapshots.
 
 ## 9. Disposable PostgreSQL development environment
 
@@ -154,19 +170,24 @@ a deployment-specific JSON file.
 `events.development_security` supplies stable local principal/scope identifiers so
 provider authorization boundaries are explicit in tests. It is not authentication;
 production event endpoints require integration with a real host authentication and
-authorization adapter before the extension is advertised.
+authorization adapter before production deployment.
 
-For a disposable volume created before migration 002 was added, apply the new
-migration once before starting the provider:
+For a disposable volume created before migrations 002 or 003 were added, apply each
+missing migration once, in order, before starting the provider:
 
 ```powershell
 docker compose -f demo/server/event_sources/postgres/compose.yaml exec -T postgres `
   psql -U i3x_events -d i3x_events -v ON_ERROR_STOP=1 `
   -f /docker-entrypoint-initdb.d/002_query_tokens.sql
+docker compose -f demo/server/event_sources/postgres/compose.yaml exec -T postgres `
+  psql -U i3x_events -d i3x_events -v ON_ERROR_STOP=1 `
+  -f /docker-entrypoint-initdb.d/003_subscriptions.sql
 ```
 
 `events.provider.config.snapshot_ttl_seconds` controls historical token lifetime and
-must be a positive integer. Changing it affects newly issued snapshots only.
+must be a positive integer. `subscription_scan_limit` bounds rows examined per
+registration and dispatch pass; `stream_poll_seconds` controls the correctness
+polling interval for SSE. All must be positive.
 
 The Compose service uses PostgreSQL `trust` authentication only for this disposable
 developer database and binds the host port to `127.0.0.1`. It is not a production

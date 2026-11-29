@@ -47,12 +47,11 @@ A passing starter kit alone does not establish conformance. Complete all applica
 
 ## Revision 0.4 changes
 
-All six approved recommendations are now incorporated: client-assigned registration IDs, canonical filter-bound cursors, explicit historical coverage, nonreusable event identity, SSE checkpoints, and mandatory machine-readable error codes. Tests added for registration retry/conflict/retirement, equivalent and mismatched resume filters, checkpoint shape, coverage values, and error status consistency. Subscription creation retry safety and read-only fixture injection remain open. Backend-driven coverage gaps, scope changes, SSE checkpoint progression, restart durability and upstream conformance remain untested. Historical snapshot tokens are deliberately distinct from consumption tokens.
+All six approved recommendations are now incorporated: client-assigned registration IDs, canonical filter-bound cursors, explicit historical coverage, nonreusable event identity, SSE checkpoints, and mandatory machine-readable error codes. Tests added for registration retry/conflict/retirement, equivalent and mismatched resume filters, checkpoint shape, coverage values, and error status consistency. Subscription creation retry safety and read-only fixture injection remain open. The generic live kit does not drive backend retention, scope mutation, restart, or SSE progression; the PostgreSQL demo suite covers those implementation-specific cases. Historical snapshot tokens are deliberately distinct from consumption tokens.
 
 ## Recorded local run
 
 On 2026-11-29, 64 contract checks passed, including formal OpenAPI 3.1
-validation. Ten live tests were skipped because the mandatory subscription baseline
-is not complete and the demo therefore does not advertise `capabilities.events`.
-Provider and HTTP integration behavior is exercised separately by the demo-server
-PostgreSQL test suite.
+validation. All 10 live scenarios passed against the enabled FastAPI/PostgreSQL demo
+provider. The demo-server suite separately covers concurrency, restart, atomic ACK,
+cursor mismatch, retention-gap, and SSE lifecycle behavior.
