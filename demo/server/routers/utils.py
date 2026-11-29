@@ -50,7 +50,9 @@ def success_response(result):
 
 _HTTP_TITLES = {
     400: "Bad Request", 401: "Unauthorized", 403: "Forbidden",
-    404: "Not Found", 500: "Internal Server Error", 501: "Not Implemented",
+    404: "Not Found", 409: "Conflict", 410: "Gone", 422: "Unprocessable Content",
+    429: "Too Many Requests", 500: "Internal Server Error", 501: "Not Implemented",
+    503: "Service Unavailable",
 }
 
 def error_response(detail, status=500):

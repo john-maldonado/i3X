@@ -15,9 +15,11 @@ from routers.namespaces import ns
 from routers.typeDefinitions import typeDefinitions
 from routers.objects import explore, query, update
 from routers.subscriptions import subs, subscription_worker, handle_data_source_update
+from routers.events import events
 from routers.utils import _HTTP_TITLES
 from data_sources.factory import DataSourceFactory
 from event_sources.factory import EventProviderFactory
+from event_sources.event_interface import EventProviderError
 
 
 # Load configuration helper function
@@ -213,6 +215,22 @@ async def http_exception_handler(request: Request, exc: HTTPException):
     )
 
 
+@app.exception_handler(EventProviderError)
+async def event_provider_exception_handler(request: Request, exc: EventProviderError):
+    return JSONResponse(
+        status_code=exc.status,
+        content={
+            "success": False,
+            "responseDetail": {
+                "title": _HTTP_TITLES.get(exc.status, "Error"),
+                "status": exc.status,
+                "detail": exc.detail,
+                "code": exc.code,
+            },
+        },
+    )
+
+
 # The guide's status table has no 422: missing/invalid request fields are a
 # 400 Bad Request with the standard error envelope.
 @app.exception_handler(RequestValidationError)
@@ -221,9 +239,17 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
     first = errors[0] if errors else {}
     loc = ".".join(str(p) for p in first.get("loc", []) if p != "body")
     msg = first.get("msg", "Invalid request")
+    is_event_request = request.url.path.startswith("/event")
+    detail = f"{loc}: {msg}" if loc else msg
+    content = {
+        "success": False,
+        "responseDetail": {"title": "Bad Request", "status": 400, "detail": detail},
+    }
+    if is_event_request:
+        content["responseDetail"]["code"] = "INVALID_REQUEST"
     return JSONResponse(
         status_code=400,
-        content={"success": False, "responseDetail": {"title": "Bad Request", "status": 400, "detail": f"{loc}: {msg}" if loc else msg}}
+        content=content,
     )
 
 
@@ -233,6 +259,11 @@ app.state.subscription_ttl_seconds = config.get("subscriptions", {}).get("ttl_se
 app.state.app_config = app_config
 app.state.capabilities_config = config.get("capabilities", {})
 app.state.event_provider = None
+event_security = config.get("events", {}).get("development_security", {})
+app.state.event_security_context = {
+    "principal_id": event_security.get("principal_id", "anonymous-development"),
+    "scope_id": event_security.get("scope_id", "development-all"),
+}
 
 # Include routers
 app.include_router(info)
@@ -242,6 +273,7 @@ app.include_router(explore)
 app.include_router(query)
 app.include_router(update)
 app.include_router(subs)
+app.include_router(events)
 
 
 if __name__ == "__main__":
