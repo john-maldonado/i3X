@@ -361,10 +361,21 @@ class _SubscribeCapabilities(BaseModel):
     stream: bool
 
 
+class EventExtensionCapabilities(BaseModel):
+    version: str
+    declarations: bool
+    publish: bool
+    payloadFilter: bool
+    replay: bool
+    resume: bool
+    stream: bool
+
+
 class ServerCapabilities(BaseModel):
     query: _QueryCapabilities
     update: _UpdateCapabilities
     subscribe: _SubscribeCapabilities
+    events: Optional[EventExtensionCapabilities] = None
 
 
 class ServerInfo(BaseModel):

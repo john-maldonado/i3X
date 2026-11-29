@@ -4,6 +4,7 @@ from fastapi.testclient import TestClient
 import httpx
 from app import app
 from models import Namespace, ObjectType, ObjectInstanceMinimal
+from event_sources.event_interface import EventProviderCapabilities
 import threading
 import time
 import asyncio
@@ -27,6 +28,31 @@ class TestI3XEndpoints(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTrue(data["success"])
         self.assertIsInstance(data["result"], list)
+
+    def test_event_capabilities_are_omitted_until_baseline_is_ready(self):
+        response = self.client.get("/info")
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn("events", response.json()["result"]["capabilities"])
+
+        class ReadyProvider:
+            capabilities = EventProviderCapabilities(
+                baseline=True,
+                declarations=True,
+                publish=True,
+            )
+
+        original = self.client.app.state.event_provider
+        try:
+            self.client.app.state.event_provider = ReadyProvider()
+            response = self.client.get("/info")
+        finally:
+            self.client.app.state.event_provider = original
+
+        events = response.json()["result"]["capabilities"]["events"]
+        self.assertEqual(events["version"], "0.4.0")
+        self.assertTrue(events["declarations"])
+        self.assertTrue(events["publish"])
+        self.assertFalse(events["stream"])
 
     def test_object_types_endpoint(self):
         """Test RFC 4.1.3 - Object Types"""

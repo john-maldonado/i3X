@@ -17,12 +17,17 @@ from routers.objects import explore, query, update
 from routers.subscriptions import subs, subscription_worker, handle_data_source_update
 from routers.utils import _HTTP_TITLES
 from data_sources.factory import DataSourceFactory
+from event_sources.factory import EventProviderFactory
 
 
 # Load configuration helper function
 def load_config():
-    config_path = os.path.join(os.path.dirname(__file__), "config.json")
-    with open(config_path, "r") as f:
+    server_dir = os.path.dirname(__file__)
+    configured_path = os.environ.get("I3X_CONFIG_PATH")
+    config_path = configured_path or os.path.join(server_dir, "config.json")
+    if not configured_path and not os.path.exists(config_path):
+        config_path = os.path.join(server_dir, "config-example.json")
+    with open(config_path, "r", encoding="utf-8") as f:
         return json.load(f)
 
 
@@ -63,29 +68,42 @@ async def lifespan(app: FastAPI):
             {"type": "mock", "config": {}}
         )
 
-    # Set the data source in app state
+    event_provider = EventProviderFactory.create_event_provider(config.get("events"))
+
+    # Set providers in app state before their lifecycle begins.
     app.state.data_source = data_source
+    app.state.event_provider = event_provider
 
-    # Create callback function that passes subscriptions and data source to the handler
-    def callback(instance, value):
-        handle_data_source_update(instance, value, app.state.I3X_DATA_SUBSCRIPTIONS, data_source)
+    try:
+        if event_provider is not None:
+            await event_provider.start()
+            print(f"Using event provider: {event_provider.provider_name.upper()}")
 
-    # Start the data source with the callback
-    data_source.start(callback)
+        # Create callback function that passes subscriptions and data source to the handler
+        def callback(instance, value):
+            handle_data_source_update(
+                instance, value, app.state.I3X_DATA_SUBSCRIPTIONS, data_source
+            )
 
-    # Start subscription worker thread
-    threading.Thread(
-        target=subscription_worker,
-        args=(app.state.I3X_DATA_SUBSCRIPTIONS, SUBSCRIPTION_THREAD_FLAG),
-        daemon=True,
-    ).start()
-    yield
-    # Shutdown
-    SUBSCRIPTION_THREAD_FLAG["running"] = False
+        # Start the data source with the callback
+        data_source.start(callback)
 
-    # Stop the data source
-    if hasattr(app.state, "data_source"):
-        app.state.data_source.stop()
+        # Start subscription worker thread
+        SUBSCRIPTION_THREAD_FLAG["running"] = True
+        threading.Thread(
+            target=subscription_worker,
+            args=(app.state.I3X_DATA_SUBSCRIPTIONS, SUBSCRIPTION_THREAD_FLAG),
+            daemon=True,
+        ).start()
+        yield
+    finally:
+        # Shutdown
+        SUBSCRIPTION_THREAD_FLAG["running"] = False
+
+        if hasattr(app.state, "data_source"):
+            app.state.data_source.stop()
+        if event_provider is not None:
+            await event_provider.stop()
 
 
 app = FastAPI(
@@ -214,6 +232,7 @@ app.state.I3X_DATA_SUBSCRIPTIONS = []  # List[Subscription]
 app.state.subscription_ttl_seconds = config.get("subscriptions", {}).get("ttl_seconds", 300)
 app.state.app_config = app_config
 app.state.capabilities_config = config.get("capabilities", {})
+app.state.event_provider = None
 
 # Include routers
 app.include_router(info)

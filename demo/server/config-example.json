@@ -36,6 +36,18 @@
     "subscriptions": {
         "ttl_seconds": 300
     },
+    "events": {
+        "enabled": false,
+        "provider": {
+            "type": "postgres",
+            "config": {
+                "dsn_env": "I3X_EVENTS_DATABASE_URL",
+                "min_pool_size": 1,
+                "max_pool_size": 4,
+                "open_timeout_seconds": 10
+            }
+        }
+    },
     "capabilities": {
         "query": {
             "history": true
