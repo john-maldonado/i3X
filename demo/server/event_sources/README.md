@@ -10,7 +10,7 @@
 - Subscription store: owned containers, independent registrations, immutable canonical filters, original starts, issued positions and cumulative acknowledgments. For this backend both stores share one PostgreSQL transaction manager. Future backends must explicitly define how they coordinate durable publication, catalog, and consumption metadata; do not pretend arbitrary stores support cross-store atomicity.
 - Authorization adapter: stable principal and scope identity, independently authorized operations, row-level filtering, versioned effective scope for resume. Test mode requires explicit local fixture auth; production requires TLS/auth integrated with host. Do not advertise production compliance for dev mode.
 
-### Phase 1 provider boundary
+### Provider boundary and current implementation
 
 `I3XEventProvider` is independent of `I3XDataSource`. The FastAPI lifespan creates
 and starts it only when `events.enabled` is true, and closes it during shutdown.
@@ -21,8 +21,17 @@ application event loop so the same implementation works on Windows and Linux.
 
 The provider exposes an internal `baseline` readiness flag. `/info` omits
 `capabilities.events` until every mandatory v0.4 baseline operation is implemented
-and verified. Optional flags are then emitted individually. Phase 1 therefore starts
-and health-checks PostgreSQL but deliberately advertises no event capability.
+and verified. Optional flags are then emitted individually. Phase 2 implements
+catalog discovery, declaration discovery, durable idempotent publication, and exact
+occurrence retrieval, but deliberately advertises no event capability until history
+and reliable sync subscriptions are complete.
+
+The implemented HTTP surface is `GET /eventtypes`, `GET /eventdeclarations`,
+`POST /events`, and `GET /events/{eventId}`. Catalog administration is not a wire
+endpoint: startup reconciles the configured JSON fixture transactionally while
+holding the same stream-head gate used by publication. Type versions and declaration
+identity/inheritance fields are immutable; declaration status, references, display
+name, and supported versions may evolve for future acceptance.
 
 ## 2. Commit-ordered stream positions — critical invariant
 
@@ -110,7 +119,14 @@ cd demo/server
 
 For application startup, set the same URL in `I3X_EVENTS_DATABASE_URL`, copy
 `config-example.json` to the ignored `config.json`, and set `events.enabled` to
-`true`. `I3X_CONFIG_PATH` may instead point to a deployment-specific JSON file.
+`true`. The example config loads synthetic manufacturing definitions from
+`event_sources/fixtures/manufacturing.json`. `I3X_CONFIG_PATH` may instead point to
+a deployment-specific JSON file.
+
+`events.development_security` supplies stable local principal/scope identifiers so
+provider authorization boundaries are explicit in tests. It is not authentication;
+production event endpoints require integration with a real host authentication and
+authorization adapter before the extension is advertised.
 
 The Compose service uses PostgreSQL `trust` authentication only for this disposable
 developer database and binds the host port to `127.0.0.1`. It is not a production

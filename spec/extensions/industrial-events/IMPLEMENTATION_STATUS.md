@@ -51,21 +51,24 @@ The pre-implementation branch head was `95d9ef1`.
 
 ### Phase 2 — catalog and persistence
 
-- [ ] Add wire/domain models without changing the v0.4 contract.
-- [ ] Add a fixture/config catalog loader; type administration remains outside the
+- [x] Add wire/domain models without changing the v0.4 contract.
+- [x] Add a fixture/config catalog loader; type administration remains outside the
   normative HTTP API.
-- [ ] Validate semantic versions, JSON Schema 2020-12, immutable effective schemas,
+- [x] Validate semantic versions, JSON Schema 2020-12, immutable effective schemas,
   single inheritance, base constraints, and cycle rejection.
-- [ ] Materialize stable standalone, template, and inherited declaration identities.
-- [ ] Implement event type and declaration discovery with authorization hooks.
-- [ ] Implement transaction-gated, idempotent publication and exact occurrence
+- [x] Materialize stable standalone, template, and inherited declaration identities.
+- [x] Implement event type and declaration discovery with explicit principal/scope
+  authorization boundaries. The development adapter is intentionally non-production.
+- [x] Implement transaction-gated, idempotent publication and exact occurrence
   retrieval.
-- [ ] Add deterministic two-session tests proving a later publisher cannot commit
+- [x] Add deterministic two-session tests proving a later publisher cannot commit
   or become consumable ahead of an earlier allocated position.
-- [ ] Test rollback, response loss, restart durability, V1/V2 payload validation,
+- [x] Test rollback, response-loss retry, restart durability, V1/V2 payload validation,
   abstract type rejection, declaration retirement, and conflicting event IDs.
-- [ ] Advertise optional `publish` or `declarations` only after their endpoints pass
-  live contract tests; continue omitting the events object until baseline completion.
+- [x] Test a declaration transition from V1/V2 to V2 while preserving the retained
+  V1 occurrence and exact schema identity.
+- [x] Keep `capabilities.events` absent because history and subscription baseline
+  operations are not implemented; optional flags are not exposed prematurely.
 
 ### Phase 3 — historical queries
 

@@ -241,6 +241,71 @@ def test_occurrence_survives_provider_restart(provider):
     assert retrieved["recordedAt"] == receipt["recordedAt"]
 
 
+def test_declaration_version_roll_preserves_historical_occurrence(provider, tmp_path):
+    historical = event(declaration_id="demo-batch-completed")
+    call(
+        provider.publish_event(
+            historical, principal_id="integration", scope_id="all"
+        )
+    )
+    document = json.loads(CATALOG.read_text(encoding="utf-8"))
+    declaration = next(
+        item
+        for item in document["eventDeclarations"]
+        if item["elementId"] == "demo-batch-completed"
+    )
+    declaration["supportedVersions"] = ["2.0.0"]
+    rolled_catalog = tmp_path / "rolled-catalog.json"
+    rolled_catalog.write_text(json.dumps(document), encoding="utf-8")
+    reconciler = PostgresEventProvider(
+        {
+            "dsn_env": "I3X_EVENTS_TEST_DATABASE_URL",
+            "catalog_path": str(rolled_catalog),
+        }
+    )
+    call(reconciler.start())
+    call(reconciler.stop())
+    try:
+        with pytest.raises(EventProviderError) as error:
+            call(
+                provider.publish_event(
+                    event(declaration_id="demo-batch-completed"),
+                    principal_id="integration",
+                    scope_id="all",
+                )
+            )
+        assert error.value.code == "INVALID_DECLARATION"
+
+        current = event(
+            version="2.0.0",
+            payload={
+                "batchNumber": 10,
+                "actualWeightLb": 2401,
+                "disposition": "Accepted",
+            },
+            declaration_id="demo-batch-completed",
+        )
+        assert call(
+            provider.publish_event(
+                current, principal_id="integration", scope_id="all"
+            )
+        )["duplicate"] is False
+        assert call(
+            provider.get_event(
+                historical["eventId"], principal_id="integration", scope_id="all"
+            )
+        )["eventType"]["version"] == "1.0.0"
+    finally:
+        restore = PostgresEventProvider(
+            {
+                "dsn_env": "I3X_EVENTS_TEST_DATABASE_URL",
+                "catalog_path": str(CATALOG),
+            }
+        )
+        call(restore.start())
+        call(restore.stop())
+
+
 def test_stream_head_gate_prevents_later_commit_overtaking_lower_position(provider):
     first = event()
     second = event()
@@ -330,3 +395,31 @@ def test_stream_head_gate_prevents_later_commit_overtaking_lower_position(provid
         if not connection.closed:
             connection.rollback()
             connection.close()
+
+
+def test_rolled_back_publication_does_not_advance_stream_head(provider):
+    request = event()
+    with psycopg.connect(DATABASE_URL, autocommit=False) as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT last_position FROM i3x_events.stream_head "
+                "WHERE singleton = true FOR UPDATE"
+            )
+            initial_position = cursor.fetchone()[0]
+            cursor.execute(
+                "UPDATE i3x_events.stream_head SET last_position = %s "
+                "WHERE singleton = true",
+                (initial_position + 1,),
+            )
+        connection.rollback()
+
+    call(
+        provider.publish_event(request, principal_id="integration", scope_id="all")
+    )
+    with psycopg.connect(DATABASE_URL, autocommit=True) as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT position FROM i3x_events.event_log WHERE event_id = %s",
+                (request["eventId"],),
+            )
+            assert cursor.fetchone()[0] == initial_position + 1
