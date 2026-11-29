@@ -130,6 +130,8 @@ Phase 4 validation on 2026-11-29:
   2 expected development advisories; verdict **1.0 Compatible**.
 - Synthetic manufacturing demonstration: 3 published, 3 delivered and
   acknowledged, 2 matched the weight predicate, and all 3 replayed.
+- Real-socket SSE smoke: checkpoint and industrial-event frames flushed without
+  gzip buffering, and the delivery lease released after disconnect.
 
 ## Contract inconsistencies and unresolved ambiguities
 
