@@ -1,0 +1,6 @@
+{
+  "eventTypes": [
+    {"elementId":"conformance.BatchCompleted","namespaceUri":"urn:i3x:conformance","sourceTypeId":"BatchCompleted","displayName":"Batch Completed","version":"1.0.0","schema":{"type":"object","properties":{"batchNumber":{"type":"integer"},"actualWeightLb":{"type":"number"}},"required":["batchNumber","actualWeightLb"],"additionalProperties":false}},
+    {"elementId":"conformance.BatchCompleted","namespaceUri":"urn:i3x:conformance","sourceTypeId":"BatchCompleted","displayName":"Batch Completed","version":"2.0.0","schema":{"type":"object","properties":{"batchNumber":{"type":"integer"},"actualWeightLb":{"type":"number"},"disposition":{"type":"string"}},"required":["batchNumber","actualWeightLb","disposition"],"additionalProperties":false}}
+  ]
+}
