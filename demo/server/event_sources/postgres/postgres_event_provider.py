@@ -5,8 +5,10 @@ implementations and conformance tests are complete.
 """
 
 import asyncio
+from datetime import datetime, timedelta, timezone
 import os
 from pathlib import Path
+import secrets
 from typing import Any, Mapping, Optional
 
 from jsonschema import Draft202012Validator
@@ -21,7 +23,13 @@ from ..event_interface import (
     EventProviderError,
     I3XEventProvider,
 )
-from ..models import PublishEventModel, event_request_dict
+from ..filtering import canonicalize_filter, fingerprint, matches_filter
+from ..models import (
+    EventQueryModel,
+    PublishEventModel,
+    event_query_dict,
+    event_request_dict,
+)
 from .catalog_store import reconcile_catalog
 
 
@@ -33,6 +41,7 @@ class PostgresEventProvider(I3XEventProvider):
         self._min_pool_size = int(config.get("min_pool_size", 1))
         self._max_pool_size = int(config.get("max_pool_size", 4))
         self._open_timeout = float(config.get("open_timeout_seconds", 10))
+        self._snapshot_ttl_seconds = int(config.get("snapshot_ttl_seconds", 300))
         configured_catalog = config.get("catalog_path")
         self._catalog_path = None
         if configured_catalog:
@@ -48,6 +57,8 @@ class PostgresEventProvider(I3XEventProvider):
             raise ValueError("min_pool_size must not exceed max_pool_size")
         if self._open_timeout <= 0:
             raise ValueError("open_timeout_seconds must be positive")
+        if self._snapshot_ttl_seconds <= 0:
+            raise ValueError("snapshot_ttl_seconds must be positive")
 
         self._pool: Optional[ConnectionPool] = None
         self._stream_id: Optional[str] = None
@@ -61,6 +72,7 @@ class PostgresEventProvider(I3XEventProvider):
             baseline=False,
             declarations=True,
             publish=True,
+            payload_filter=True,
         )
 
     async def start(self) -> None:
@@ -93,6 +105,12 @@ class PostgresEventProvider(I3XEventProvider):
                     if relation is None or relation[0] is None:
                         raise EventProviderConfigurationError(
                             "Industrial event database migration 001_initial.sql has not been applied"
+                        )
+                    cursor.execute("SELECT to_regclass('i3x_events.cursor_token')::text")
+                    token_relation = cursor.fetchone()
+                    if token_relation is None or token_relation[0] is None:
+                        raise EventProviderConfigurationError(
+                            "Industrial event database migration 002_query_tokens.sql has not been applied"
                         )
                     cursor.execute(
                         "SELECT stream_id::text FROM i3x_events.stream_head WHERE singleton = true"
@@ -475,4 +493,319 @@ class PostgresEventProvider(I3XEventProvider):
             ("causationId", row[9]),
         )
         result.update({name: value for name, value in optional if value is not None})
+        return result
+
+    async def query_events(
+        self, query: Mapping[str, Any], *, principal_id: str, scope_id: str
+    ) -> Mapping[str, Any]:
+        return await asyncio.to_thread(
+            self._query_events_sync,
+            dict(query),
+            principal_id,
+            scope_id,
+        )
+
+    @staticmethod
+    def _canonical_instant(value: Optional[datetime]) -> Optional[str]:
+        if value is None:
+            return None
+        return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+    @staticmethod
+    def _parse_instant(value: str) -> datetime:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+    @staticmethod
+    def _store_cursor_token(
+        cursor,
+        *,
+        purpose: str,
+        stream_id: str,
+        scope_fingerprint: str,
+        filter_fingerprint: str,
+        query_fingerprint: str,
+        claims: Mapping[str, Any],
+        expires_at: datetime,
+    ) -> str:
+        token = secrets.token_urlsafe(32)
+        cursor.execute(
+            "INSERT INTO i3x_events.cursor_token "
+            "(token, purpose, stream_id, scope_fingerprint, filter_fingerprint, "
+            "query_fingerprint, claims_json, expires_at) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+            (
+                token,
+                purpose,
+                stream_id,
+                scope_fingerprint,
+                filter_fingerprint,
+                query_fingerprint,
+                Jsonb(dict(claims)),
+                expires_at,
+            ),
+        )
+        return token
+
+    @staticmethod
+    def _load_ancestry(cursor) -> dict[tuple[str, str], set[str]]:
+        cursor.execute(
+            "SELECT element_id, version, base_element_id, base_version "
+            "FROM i3x_events.event_type_version"
+        )
+        parents = {
+            (row[0], row[1]): (row[2], row[3]) if row[2] is not None else None
+            for row in cursor.fetchall()
+        }
+        result: dict[tuple[str, str], set[str]] = {}
+
+        def ancestors(key: tuple[str, str], trail: set[tuple[str, str]]) -> set[str]:
+            if key in result:
+                return result[key]
+            if key in trail:
+                raise EventProviderError(
+                    500,
+                    "INTERNAL_ERROR",
+                    "Stored event type inheritance contains a cycle",
+                )
+            parent = parents.get(key)
+            if parent is None:
+                result[key] = set()
+                return result[key]
+            value = {parent[0], *ancestors(parent, trail | {key})}
+            result[key] = value
+            return value
+
+        for key in parents:
+            ancestors(key, set())
+        return result
+
+    def _query_events_sync(
+        self, query: dict[str, Any], principal_id: str, scope_id: str
+    ) -> Mapping[str, Any]:
+        try:
+            model = EventQueryModel.model_validate(query)
+        except ValidationError as error:
+            first = error.errors()[0] if error.errors() else {}
+            location = first.get("loc", ())
+            is_filter_error = bool(location and location[0] == "filter")
+            raise EventProviderError(
+                422 if is_filter_error else 400,
+                "INVALID_FILTER" if is_filter_error else "INVALID_REQUEST",
+                first.get("msg", "Invalid historical query"),
+            ) from error
+
+        raw_query = event_query_dict(model)
+        canonical_filter = canonicalize_filter(raw_query.get("filter", {}))
+        filter_fingerprint = fingerprint(canonical_filter)
+        query_identity = {
+            "filter": canonical_filter,
+            "timeBasis": model.timeBasis,
+            "startTime": self._canonical_instant(model.startTime),
+            "endTime": self._canonical_instant(model.endTime),
+        }
+        query_fingerprint = fingerprint(query_identity)
+        scope_fingerprint = fingerprint(
+            ["event-scope", self._stream_id, principal_id, scope_id]
+        )
+        now = datetime.now(timezone.utc)
+
+        with self._require_pool().connection() as connection:
+            with connection.transaction():
+                with connection.cursor() as cursor:
+                    last_timestamp = None
+                    last_event_id = None
+                    if model.pageCursor is not None:
+                        cursor.execute(
+                            "SELECT purpose, stream_id::text, scope_fingerprint, "
+                            "filter_fingerprint, query_fingerprint, claims_json, expires_at "
+                            "FROM i3x_events.cursor_token WHERE token = %s",
+                            (model.pageCursor,),
+                        )
+                        token = cursor.fetchone()
+                        if token is None:
+                            raise EventProviderError(
+                                422,
+                                "INVALID_CURSOR",
+                                "Historical page cursor is invalid",
+                            )
+                        if token[0] != "page":
+                            raise EventProviderError(
+                                422,
+                                "INVALID_CURSOR",
+                                "Cursor purpose is not historical pagination",
+                            )
+                        if token[6] is not None and token[6] <= now:
+                            raise EventProviderError(
+                                410,
+                                "SNAPSHOT_EXPIRED",
+                                "Historical snapshot has expired",
+                            )
+                        if token[1] != self._stream_id or token[2] != scope_fingerprint:
+                            raise EventProviderError(
+                                409,
+                                "CURSOR_SCOPE_MISMATCH",
+                                "Historical cursor belongs to a different authorized stream",
+                            )
+                        if (
+                            token[3] != filter_fingerprint
+                            or token[4] != query_fingerprint
+                        ):
+                            raise EventProviderError(
+                                409,
+                                "QUERY_CURSOR_MISMATCH",
+                                "Historical cursor does not match the repeated query",
+                            )
+                        claims = token[5]
+                        high_water = int(claims["highWater"])
+                        snapshot_cursor = claims["snapshotCursor"]
+                        coverage = claims["historyCoverage"]
+                        expires_at = token[6]
+                        last_timestamp = self._parse_instant(claims["lastTimestamp"])
+                        last_event_id = claims["lastEventId"]
+                    else:
+                        cursor.execute(
+                            "SELECT stream_id::text, last_position "
+                            "FROM i3x_events.stream_head WHERE singleton = true"
+                        )
+                        head = cursor.fetchone()
+                        if head is None:
+                            raise EventProviderError(
+                                503,
+                                "TEMPORARILY_UNAVAILABLE",
+                                "Industrial event stream head is unavailable",
+                            )
+                        if head[0] != self._stream_id:
+                            raise EventProviderError(
+                                503,
+                                "TEMPORARILY_UNAVAILABLE",
+                                "Industrial event stream identity changed",
+                            )
+                        high_water = head[1]
+                        coverage = (
+                            "unknown"
+                            if model.startTime is not None and model.endTime is not None
+                            else "availableOnly"
+                        )
+                        expires_at = now + timedelta(seconds=self._snapshot_ttl_seconds)
+                        snapshot_cursor = self._store_cursor_token(
+                            cursor,
+                            purpose="snapshot",
+                            stream_id=self._stream_id,
+                            scope_fingerprint=scope_fingerprint,
+                            filter_fingerprint=filter_fingerprint,
+                            query_fingerprint=query_fingerprint,
+                            claims={
+                                "highWater": high_water,
+                                "historyCoverage": coverage,
+                            },
+                            expires_at=expires_at,
+                        )
+
+                    time_column = (
+                        "e.recorded_at"
+                        if model.timeBasis == "recordedAt"
+                        else "e.occurred_at"
+                    )
+                    clauses = ["e.position <= %s"]
+                    parameters: list[Any] = [high_water]
+                    if model.startTime is not None:
+                        clauses.append(f"{time_column} >= %s")
+                        parameters.append(model.startTime)
+                    if model.endTime is not None:
+                        clauses.append(f"{time_column} < %s")
+                        parameters.append(model.endTime)
+                    if last_timestamp is not None:
+                        clauses.append(
+                            f"({time_column}, e.event_id COLLATE \"C\") > "
+                            "(%s, %s COLLATE \"C\")"
+                        )
+                        parameters.extend([last_timestamp, last_event_id])
+                    sql = (
+                        "SELECT e.position, e.event_id, e.event_type_id, e.event_version, "
+                        "e.occurred_at, e.recorded_at, e.source, e.declaration_id, "
+                        "e.references_json, e.correlation_id, e.causation_id, e.payload, "
+                        "e.related_element_ids, t.namespace_uri "
+                        "FROM i3x_events.event_log e JOIN i3x_events.event_type t "
+                        "ON t.element_id = e.event_type_id WHERE "
+                        + " AND ".join(clauses)
+                        + f" ORDER BY {time_column}, e.event_id COLLATE \"C\""
+                    )
+                    cursor.execute(sql, parameters)
+                    rows = cursor.fetchall()
+                    ancestry = self._load_ancestry(cursor)
+
+                    matched_events = []
+                    sort_keys = []
+                    for row in rows:
+                        event_for_filter = {
+                            "namespaceUri": row[13],
+                            "eventType": {
+                                "elementId": row[2],
+                                "version": row[3],
+                            },
+                            "declarationId": row[7],
+                            "relatedElementIds": row[12],
+                            "source": row[6],
+                            "correlationId": row[9],
+                            "causationId": row[10],
+                            "payload": row[11],
+                        }
+                        if not matches_filter(
+                            event_for_filter,
+                            canonical_filter,
+                            ancestry.get((row[2], row[3]), set()),
+                        ):
+                            continue
+                        public_event = {
+                            "eventId": row[1],
+                            "eventType": event_for_filter["eventType"],
+                            "occurredAt": row[4],
+                            "recordedAt": row[5],
+                            "source": row[6],
+                            "references": row[8],
+                            "payload": row[11],
+                        }
+                        for name, value in (
+                            ("declarationId", row[7]),
+                            ("correlationId", row[9]),
+                            ("causationId", row[10]),
+                        ):
+                            if value is not None:
+                                public_event[name] = value
+                        matched_events.append(public_event)
+                        sort_keys.append(
+                            (row[5] if model.timeBasis == "recordedAt" else row[4], row[1])
+                        )
+                        if len(matched_events) > model.limit:
+                            break
+
+                    has_more = len(matched_events) > model.limit
+                    events = matched_events[: model.limit]
+                    next_page_cursor = None
+                    if has_more:
+                        last_key = sort_keys[model.limit - 1]
+                        next_page_cursor = self._store_cursor_token(
+                            cursor,
+                            purpose="page",
+                            stream_id=self._stream_id,
+                            scope_fingerprint=scope_fingerprint,
+                            filter_fingerprint=filter_fingerprint,
+                            query_fingerprint=query_fingerprint,
+                            claims={
+                                "highWater": high_water,
+                                "snapshotCursor": snapshot_cursor,
+                                "historyCoverage": coverage,
+                                "lastTimestamp": self._canonical_instant(last_key[0]),
+                                "lastEventId": last_key[1],
+                            },
+                            expires_at=expires_at,
+                        )
+
+        result = {
+            "events": events,
+            "snapshotCursor": snapshot_cursor,
+            "historyCoverage": coverage,
+        }
+        if next_page_cursor is not None:
+            result["nextPageCursor"] = next_page_cursor
         return result
