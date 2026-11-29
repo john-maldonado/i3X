@@ -1,0 +1,2081 @@
+openapi: 3.1.0
+info:
+  title: i3X Industrial Events Extension (Unofficial Draft)
+  version: 0.4.0
+  description: Additive extension to i3X 1.0. Existing GET /info advertises capabilities.events
+    conforming to Capabilities; core endpoints not duplicated.
+servers:
+- url: https://example.invalid/v1
+paths:
+  /eventtypes:
+    get:
+      operationId: listEventTypes
+      description: Discover all accessible versions, including versions required to
+        interpret retained events.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    const: true
+                  result:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/EventType'
+                required:
+                - success
+                - result
+                additionalProperties: false
+        '400':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '410':
+          description: Cursor or retained history expired
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '501':
+          description: Capability not supported
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: namespaceUri
+        in: query
+        required: false
+        schema:
+          type: string
+          minLength: 1
+      - name: elementId
+        in: query
+        required: false
+        schema:
+          type: string
+          minLength: 1
+      - name: version
+        in: query
+        required: false
+        schema:
+          type: string
+          minLength: 1
+  /eventdeclarations:
+    get:
+      operationId: listEventDeclarations
+      description: Discover standalone, related, template, and effective inherited
+        declarations. Retired declarations are included unless filtered; authorization
+        applies.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    const: true
+                  result:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/EventDeclaration'
+                required:
+                - success
+                - result
+                additionalProperties: false
+        '400':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '410':
+          description: Cursor or retained history expired
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '501':
+          description: Capability not supported
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: relatedElementId
+        in: query
+        required: false
+        schema:
+          type: string
+          minLength: 1
+      - name: templateForTypeElementId
+        in: query
+        required: false
+        schema:
+          type: string
+          minLength: 1
+      - name: eventTypeId
+        in: query
+        required: false
+        schema:
+          type: string
+          minLength: 1
+      - name: declarationId
+        in: query
+        schema:
+          type: string
+          minLength: 1
+      - name: status
+        in: query
+        schema:
+          enum:
+          - active
+          - retired
+  /events/query:
+    post:
+      operationId: queryEvents
+      description: Snapshot query; half-open time range. Page cursor binds original
+        query and snapshot. Returns historyCoverage; proven gaps in bounded history
+        return 410.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    const: true
+                  result:
+                    $ref: '#/components/schemas/EventPage'
+                required:
+                - success
+                - result
+                additionalProperties: false
+        '400':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '410':
+          description: Cursor or retained history expired
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '501':
+          description: Capability not supported
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Query'
+  /events/{eventId}:
+    get:
+      operationId: getEvent
+      description: getEvent
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    const: true
+                  result:
+                    $ref: '#/components/schemas/Event'
+                required:
+                - success
+                - result
+                additionalProperties: false
+        '400':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '410':
+          description: Cursor or retained history expired
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '501':
+          description: Capability not supported
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: eventId
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+  /events:
+    post:
+      operationId: publishEvent
+      description: Optional. Success only after durable acceptance; identical retry
+        returns original receipt.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    const: true
+                  result:
+                    $ref: '#/components/schemas/PublishReceipt'
+                required:
+                - success
+                - result
+                additionalProperties: false
+        '400':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '410':
+          description: Cursor or retained history expired
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '501':
+          description: Capability not supported
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublishEvent'
+  /eventsubscriptions:
+    post:
+      operationId: createEventSubscription
+      description: Create a subscription with zero or more independent registrations;
+        each captures its own start boundary.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    const: true
+                  result:
+                    $ref: '#/components/schemas/Subscription'
+                required:
+                - success
+                - result
+                additionalProperties: false
+        '400':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '410':
+          description: Cursor or retained history expired
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '501':
+          description: Capability not supported
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubscriptionCreate'
+  /eventsubscriptions/list:
+    post:
+      operationId: listEventSubscriptions
+      description: listEventSubscriptions
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    const: true
+                  result:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Subscription'
+                required:
+                - success
+                - result
+                additionalProperties: false
+        '400':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '410':
+          description: Cursor or retained history expired
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '501':
+          description: Capability not supported
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Client'
+  /eventsubscriptions/sync:
+    post:
+      operationId: syncEventSubscription
+      description: Optionally acknowledge issued registration cursors, then retrieve
+        batches per registration. Unacknowledged deliveries may repeat; registration-specific
+        gaps do not block healthy registrations.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    const: true
+                  result:
+                    $ref: '#/components/schemas/Batch'
+                required:
+                - success
+                - result
+                additionalProperties: false
+        '400':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '410':
+          description: Cursor or retained history expired
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '501':
+          description: Capability not supported
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Sync'
+  /eventsubscriptions/stream:
+    post:
+      operationId: streamEventSubscription
+      description: 'Optional SSE multiplexes Delivery objects across registrations.
+        Use explicit acknowledge endpoint while streaming. Reconnect from acknowledged
+        progress; registration-specific gap is reported separately. Frames: industrial-event
+        (Delivery), checkpoint (Checkpoint, optional emission), retention-gap (RetentionGap).
+        Each data field is JSON. SSE id is not a resume token.'
+      responses:
+        '200':
+          description: Success
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        '400':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '410':
+          description: Cursor or retained history expired
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '501':
+          description: Capability not supported
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubscriptionKey'
+      x-sse-events:
+        industrial-event:
+          $ref: '#/components/schemas/Delivery'
+        checkpoint:
+          $ref: '#/components/schemas/Checkpoint'
+        retention-gap:
+          $ref: '#/components/schemas/RetentionGap'
+  /eventsubscriptions/delete:
+    post:
+      operationId: deleteEventSubscription
+      description: deleteEventSubscription
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    const: true
+                  result:
+                    type: 'null'
+                required:
+                - success
+                - result
+                additionalProperties: false
+        '400':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '410':
+          description: Cursor or retained history expired
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '501':
+          description: Capability not supported
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubscriptionKey'
+  /eventsubscriptions/register:
+    post:
+      operationId: registerEvents
+      description: Atomically add a new immutable filter with independent start cursor;
+        existing registrations unaffected. Same client-assigned ID and equivalent
+        original request is idempotent; conflicting reuse returns 409.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    const: true
+                  result:
+                    $ref: '#/components/schemas/Registration'
+                required:
+                - success
+                - result
+                additionalProperties: false
+        '400':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '410':
+          description: Cursor or retained history expired
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '501':
+          description: Capability not supported
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Register'
+  /eventsubscriptions/unregister:
+    post:
+      operationId: unregisterEvents
+      description: Remove one registration, including pending delivery state, without
+        changing other registrations.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    const: true
+                  result:
+                    type: 'null'
+                required:
+                - success
+                - result
+                additionalProperties: false
+        '400':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '410':
+          description: Cursor or retained history expired
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '501':
+          description: Capability not supported
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Unregister'
+  /eventsubscriptions/acknowledge:
+    post:
+      operationId: acknowledgeEvents
+      description: Cumulatively acknowledge issued cursors per registration; usable
+        while SSE is open. Validate all entries before applying any.
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    const: true
+                  result:
+                    type: 'null'
+                required:
+                - success
+                - result
+                additionalProperties: false
+        '400':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '410':
+          description: Cursor or retained history expired
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '501':
+          description: Capability not supported
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Request failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Acknowledge'
+components:
+  schemas:
+    TypeRef:
+      type: object
+      properties:
+        elementId:
+          type: string
+          minLength: 1
+        version:
+          type: string
+          minLength: 1
+      required:
+      - elementId
+      - version
+      additionalProperties: false
+    EventType:
+      type: object
+      properties:
+        elementId:
+          type: string
+          minLength: 1
+        namespaceUri:
+          type: string
+          minLength: 1
+        sourceTypeId:
+          type: string
+          minLength: 1
+        displayName:
+          type: string
+          minLength: 1
+        version:
+          type: string
+          minLength: 1
+        baseType:
+          $ref: '#/components/schemas/TypeRef'
+        abstract:
+          type: boolean
+        schema:
+          type: object
+          additionalProperties: true
+      required:
+      - elementId
+      - namespaceUri
+      - sourceTypeId
+      - displayName
+      - version
+      - schema
+      additionalProperties: false
+    EventDeclaration:
+      type: object
+      properties:
+        elementId:
+          type: string
+          minLength: 1
+        displayName:
+          type: string
+          minLength: 1
+        eventTypeId:
+          type: string
+          minLength: 1
+        supportedVersions:
+          type: array
+          items:
+            type: string
+            minLength: 1
+          description: Versions currently expected/accepted for new publication; does
+            not restrict historical occurrences.
+        status:
+          enum:
+          - active
+          - retired
+        references:
+          type: array
+          items:
+            $ref: '#/components/schemas/Reference'
+        templateForTypeElementId:
+          type: string
+          minLength: 1
+        inheritedFrom:
+          type: string
+          minLength: 1
+        instanceElementId:
+          type: string
+          minLength: 1
+      required:
+      - elementId
+      - displayName
+      - eventTypeId
+      - supportedVersions
+      - status
+      additionalProperties: false
+      description: Independent declaration, optionally related to zero or more objects;
+        type templates use templateForTypeElementId and effective instance declarations
+        use inheritedFrom and instanceElementId. Stable across event schema changes.
+        Retired declarations remain discoverable while referenced by retained events,
+        subject to authorization.
+    Reference:
+      type: object
+      properties:
+        relationshipTypeElementId:
+          type: string
+          minLength: 1
+        targetElementId:
+          type: string
+          minLength: 1
+      required:
+      - relationshipTypeElementId
+      - targetElementId
+      additionalProperties: false
+    PublishEvent:
+      type: object
+      properties:
+        eventId:
+          type: string
+          minLength: 1
+        eventType:
+          $ref: '#/components/schemas/TypeRef'
+        occurredAt:
+          type: string
+          format: date-time
+        source:
+          type: string
+          minLength: 1
+        declarationId:
+          type: string
+          minLength: 1
+        references:
+          type: array
+          items:
+            $ref: '#/components/schemas/Reference'
+        correlationId:
+          type: string
+          minLength: 1
+        causationId:
+          type: string
+          minLength: 1
+        payload:
+          type: object
+          additionalProperties: true
+      required:
+      - eventId
+      - eventType
+      - occurredAt
+      - source
+      - payload
+      additionalProperties: false
+    Event:
+      type: object
+      properties:
+        eventId:
+          type: string
+          minLength: 1
+        eventType:
+          $ref: '#/components/schemas/TypeRef'
+        occurredAt:
+          type: string
+          format: date-time
+        source:
+          type: string
+          minLength: 1
+        declarationId:
+          type: string
+          minLength: 1
+        references:
+          type: array
+          items:
+            $ref: '#/components/schemas/Reference'
+        correlationId:
+          type: string
+          minLength: 1
+        causationId:
+          type: string
+          minLength: 1
+        payload:
+          type: object
+          additionalProperties: true
+        recordedAt:
+          type: string
+          format: date-time
+      required:
+      - eventId
+      - eventType
+      - occurredAt
+      - source
+      - payload
+      - recordedAt
+      additionalProperties: false
+    Predicate:
+      type: object
+      properties:
+        path:
+          type: string
+          pattern: ^/payload/
+        operator:
+          enum:
+          - eq
+          - ne
+          - gt
+          - gte
+          - lt
+          - lte
+          - in
+          - exists
+        value: {}
+      required:
+      - path
+      - operator
+      - value
+      additionalProperties: false
+    Filter:
+      type: object
+      properties:
+        namespaceUris:
+          type: array
+          items:
+            type: string
+            minLength: 1
+        eventTypeIds:
+          type: array
+          items:
+            type: string
+            minLength: 1
+        typeVersions:
+          type: array
+          items:
+            $ref: '#/components/schemas/TypeRef'
+        includeDerivedTypes:
+          type: boolean
+        declarationIds:
+          type: array
+          items:
+            type: string
+            minLength: 1
+        relatedElementIds:
+          type: array
+          items:
+            type: string
+            minLength: 1
+        sources:
+          type: array
+          items:
+            type: string
+            minLength: 1
+        correlationIds:
+          type: array
+          items:
+            type: string
+            minLength: 1
+        causationIds:
+          type: array
+          items:
+            type: string
+            minLength: 1
+        predicates:
+          type: array
+          items:
+            $ref: '#/components/schemas/Predicate'
+      required: []
+      additionalProperties: false
+      description: Omitting typeVersions accepts all versions including future ones.
+        Related IDs match explicit occurrence references and declaration associations
+        captured at acceptance; no inferred hierarchy expansion. Cursor identity uses
+        normalized selector sets, predicate conjunction and defaults; omitted selectors
+        differ from empty selectors. Bind to stable authorized stream, not registration
+        ID.
+    Start:
+      oneOf:
+      - type: object
+        properties:
+          mode:
+            const: live
+        required:
+        - mode
+        additionalProperties: false
+      - type: object
+        properties:
+          mode:
+            const: replay
+          recordedFrom:
+            type: string
+            format: date-time
+          onHistoryGap:
+            enum:
+            - reject
+            - earliestAvailable
+            default: reject
+        required:
+        - mode
+        - recordedFrom
+        additionalProperties: false
+      - type: object
+        properties:
+          mode:
+            const: resume
+          cursor:
+            type: string
+            minLength: 1
+          onHistoryGap:
+            enum:
+            - reject
+            - earliestAvailable
+            default: reject
+        required:
+        - mode
+        - cursor
+        additionalProperties: false
+    Query:
+      type: object
+      properties:
+        filter:
+          $ref: '#/components/schemas/Filter'
+        timeBasis:
+          enum:
+          - occurredAt
+          - recordedAt
+          default: occurredAt
+        startTime:
+          type: string
+          format: date-time
+        endTime:
+          type: string
+          format: date-time
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 1000
+        pageCursor:
+          type: string
+          minLength: 1
+      required: []
+      additionalProperties: false
+    EventPage:
+      type: object
+      properties:
+        events:
+          type: array
+          items:
+            $ref: '#/components/schemas/Event'
+        nextPageCursor:
+          type: string
+          minLength: 1
+        snapshotCursor:
+          type: string
+          minLength: 1
+          description: Opaque historical snapshot boundary; not a consumption cursor.
+        historyCoverage:
+          type: string
+          enum:
+          - complete
+          - unknown
+          - availableOnly
+          description: 'For two-sided bounded queries: complete only when coverage
+            established, otherwise unknown. Known gap: HTTP 410. Open-ended enumeration:
+            availableOnly.'
+      required:
+      - events
+      - snapshotCursor
+      - historyCoverage
+      additionalProperties: false
+    SubscriptionCreate:
+      type: object
+      properties:
+        clientId:
+          type: string
+          minLength: 1
+        displayName:
+          type: string
+          minLength: 1
+        registrations:
+          type: array
+          items:
+            $ref: '#/components/schemas/RegistrationSpec'
+      required:
+      - clientId
+      additionalProperties: false
+    Subscription:
+      type: object
+      properties:
+        subscriptionId:
+          type: string
+          minLength: 1
+        clientId:
+          type: string
+          minLength: 1
+        displayName:
+          type: string
+          minLength: 1
+        expiresAt:
+          type: string
+          format: date-time
+        registrations:
+          type: array
+          items:
+            $ref: '#/components/schemas/Registration'
+      required:
+      - subscriptionId
+      - clientId
+      - registrations
+      additionalProperties: false
+    SubscriptionKey:
+      type: object
+      properties:
+        clientId:
+          type: string
+          minLength: 1
+        subscriptionId:
+          type: string
+          minLength: 1
+      required:
+      - clientId
+      - subscriptionId
+      additionalProperties: false
+    Sync:
+      type: object
+      properties:
+        clientId:
+          type: string
+          minLength: 1
+        subscriptionId:
+          type: string
+          minLength: 1
+        acknowledgments:
+          type: array
+          items:
+            $ref: '#/components/schemas/AckItem'
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 1000
+      required:
+      - clientId
+      - subscriptionId
+      additionalProperties: false
+    Delivery:
+      type: object
+      properties:
+        cursor:
+          type: string
+          minLength: 1
+        event:
+          $ref: '#/components/schemas/Event'
+        registrationId:
+          type: string
+          minLength: 1
+      required:
+      - cursor
+      - event
+      - registrationId
+      additionalProperties: false
+    Batch:
+      type: object
+      properties:
+        registrations:
+          type: array
+          items:
+            $ref: '#/components/schemas/RegistrationBatch'
+      required:
+      - registrations
+      additionalProperties: false
+    PublishReceipt:
+      type: object
+      properties:
+        eventId:
+          type: string
+          minLength: 1
+        recordedAt:
+          type: string
+          format: date-time
+        duplicate:
+          type: boolean
+      required:
+      - eventId
+      - recordedAt
+      - duplicate
+      additionalProperties: false
+    Capabilities:
+      type: object
+      properties:
+        version:
+          type: string
+          minLength: 1
+        declarations:
+          type: boolean
+        publish:
+          type: boolean
+        payloadFilter:
+          type: boolean
+        replay:
+          type: boolean
+        resume:
+          type: boolean
+        stream:
+          type: boolean
+      required:
+      - version
+      - declarations
+      - publish
+      - payloadFilter
+      - replay
+      - resume
+      - stream
+      additionalProperties: false
+    Error:
+      type: object
+      properties:
+        success:
+          const: false
+        responseDetail:
+          type: object
+          required:
+          - title
+          - status
+          - detail
+          - code
+          properties:
+            title:
+              type: string
+              minLength: 1
+            status:
+              type: integer
+            detail:
+              type: string
+              minLength: 1
+            type:
+              type: string
+              minLength: 1
+            code:
+              type: string
+              minLength: 1
+              description: Stable machine-readable code; core codes listed in RFC.
+                Extension codes permitted.
+          additionalProperties: true
+          allOf:
+          - if:
+              properties:
+                code:
+                  enum:
+                  - INVALID_REQUEST
+            then:
+              properties:
+                status:
+                  const: 400
+          - if:
+              properties:
+                code:
+                  enum:
+                  - UNAUTHENTICATED
+            then:
+              properties:
+                status:
+                  const: 401
+          - if:
+              properties:
+                code:
+                  enum:
+                  - FORBIDDEN
+            then:
+              properties:
+                status:
+                  const: 403
+          - if:
+              properties:
+                code:
+                  enum:
+                  - NOT_FOUND
+            then:
+              properties:
+                status:
+                  const: 404
+          - if:
+              properties:
+                code:
+                  enum:
+                  - REGISTRATION_CONFLICT
+                  - EVENT_ID_CONFLICT
+                  - CURSOR_SCOPE_MISMATCH
+                  - CURSOR_FILTER_MISMATCH
+                  - DELIVERY_CONFLICT
+                  - QUERY_CURSOR_MISMATCH
+                  - REGISTRATION_RETIRED
+            then:
+              properties:
+                status:
+                  const: 409
+          - if:
+              properties:
+                code:
+                  enum:
+                  - HISTORY_UNAVAILABLE
+                  - CURSOR_EXPIRED
+                  - SNAPSHOT_EXPIRED
+            then:
+              properties:
+                status:
+                  const: 410
+          - if:
+              properties:
+                code:
+                  enum:
+                  - INVALID_SCHEMA
+                  - INVALID_FILTER
+                  - INVALID_CURSOR
+                  - INVALID_ACKNOWLEDGMENT
+                  - INVALID_DECLARATION
+                  - INVALID_EVENT_TYPE
+            then:
+              properties:
+                status:
+                  const: 422
+          - if:
+              properties:
+                code:
+                  enum:
+                  - RATE_LIMITED
+            then:
+              properties:
+                status:
+                  const: 429
+          - if:
+              properties:
+                code:
+                  enum:
+                  - INTERNAL_ERROR
+            then:
+              properties:
+                status:
+                  const: 500
+          - if:
+              properties:
+                code:
+                  enum:
+                  - CAPABILITY_UNSUPPORTED
+            then:
+              properties:
+                status:
+                  const: 501
+          - if:
+              properties:
+                code:
+                  enum:
+                  - TEMPORARILY_UNAVAILABLE
+            then:
+              properties:
+                status:
+                  const: 503
+      required:
+      - success
+      - responseDetail
+      additionalProperties: false
+    Client:
+      type: object
+      properties:
+        clientId:
+          type: string
+          minLength: 1
+      required:
+      - clientId
+      additionalProperties: false
+    RegistrationSpec:
+      type: object
+      properties:
+        registrationId: &id001
+          type: string
+          minLength: 1
+        filter:
+          $ref: '#/components/schemas/Filter'
+        start:
+          $ref: '#/components/schemas/Start'
+      required:
+      - registrationId
+      - filter
+      additionalProperties: false
+      description: Omitted start means live. Filter is immutable for the lifetime
+        of the registration. Client-assigned ID, unique within subscription lifetime;
+        equivalent retries preserve original activation and current progress.
+    Registration:
+      type: object
+      properties:
+        registrationId:
+          type: string
+          minLength: 1
+        filter:
+          $ref: '#/components/schemas/Filter'
+        startCursor:
+          type: string
+          minLength: 1
+        acknowledgedCursor:
+          type: string
+          minLength: 1
+        historyGapAccepted:
+          type: boolean
+      required:
+      - registrationId
+      - filter
+      - startCursor
+      - acknowledgedCursor
+      - historyGapAccepted
+      additionalProperties: false
+    Register:
+      type: object
+      properties:
+        clientId:
+          type: string
+          minLength: 1
+        subscriptionId:
+          type: string
+          minLength: 1
+        registration:
+          $ref: '#/components/schemas/RegistrationSpec'
+      required:
+      - clientId
+      - subscriptionId
+      - registration
+      additionalProperties: false
+    Unregister:
+      type: object
+      properties:
+        clientId:
+          type: string
+          minLength: 1
+        subscriptionId:
+          type: string
+          minLength: 1
+        registrationId:
+          type: string
+          minLength: 1
+      required:
+      - clientId
+      - subscriptionId
+      - registrationId
+      additionalProperties: false
+    AckItem:
+      type: object
+      properties:
+        registrationId:
+          type: string
+          minLength: 1
+        cursor:
+          type: string
+          minLength: 1
+      required:
+      - registrationId
+      - cursor
+      additionalProperties: false
+    Acknowledge:
+      type: object
+      properties:
+        clientId:
+          type: string
+          minLength: 1
+        subscriptionId:
+          type: string
+          minLength: 1
+        acknowledgments:
+          type: array
+          items:
+            $ref: '#/components/schemas/AckItem'
+          minItems: 1
+      required:
+      - clientId
+      - subscriptionId
+      - acknowledgments
+      additionalProperties: false
+    RegistrationBatch:
+      type: object
+      properties:
+        registrationId:
+          type: string
+          minLength: 1
+        deliveries:
+          type: array
+          items:
+            $ref: '#/components/schemas/Delivery'
+        checkpointCursor:
+          type: string
+          minLength: 1
+        error:
+          $ref: '#/components/schemas/Error'
+      required:
+      - registrationId
+      additionalProperties: false
+      oneOf:
+      - required:
+        - deliveries
+        - checkpointCursor
+        not:
+          required:
+          - error
+      - required:
+        - error
+        not:
+          anyOf:
+          - required:
+            - deliveries
+          - required:
+            - checkpointCursor
+    Checkpoint:
+      type: object
+      properties:
+        registrationId: *id001
+        cursor: *id001
+      required:
+      - registrationId
+      - cursor
+      additionalProperties: false
+      description: SSE checkpoint across scanned positions; acknowledge only after
+        earlier matching deliveries are safely handled.
+    RetentionGap:
+      type: object
+      properties:
+        registrationId: *id001
+        error:
+          $ref: '#/components/schemas/Error'
+      required:
+      - registrationId
+      - error
+      additionalProperties: false

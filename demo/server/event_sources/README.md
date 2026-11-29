@@ -1,0 +1,78 @@
+# i3X Events reference implementation — architecture and build handoff
+
+**Baseline:** unofficial RFC/OpenAPI v0.4.0. **Status:** design + proposed SQL migration + executable in-memory semantic checks; not an HTTP server, not conformance-tested. No changes to the v0.4 wire contract. Python 3.12+, FastAPI, psycopg 3, PostgreSQL 16+, JSON Schema 2020-12, pytest and Docker Compose are provisional implementation choices.
+
+## 1. Components and storage boundaries
+
+- API adapter: explicit request/response validation against bundled OpenAPI; i3X envelopes, auth context, error mapping. Do not treat framework-generated OpenAPI as the normative contract. Integrate `/info` with the host i3X server rather than replacing existing core capabilities.
+- Catalog: immutable type versions and base links, materialized effective schemas; standalone declarations and stable inherited IDs. Administration through fixture/config loader, not new normative HTTP endpoints. Validate semantic version, cycles, base constraints, supported versions, declaration identity and retirement; no remote schema resolution from untrusted URLs.
+- Event store: append idempotently, capture committed boundary, resolve replay start, read ordered bounded scans, query stable historical pages and retrieve occurrence. Return backend-native opaque positions through a typed internal interface. No global integer cursor assumption in the public API.
+- Subscription store: owned containers, independent registrations, immutable canonical filters, original starts, issued positions and cumulative acknowledgments. For this backend both stores share one PostgreSQL transaction manager. Future backends must explicitly define how they coordinate durable publication, catalog, and consumption metadata; do not pretend arbitrary stores support cross-store atomicity.
+- Authorization adapter: stable principal and scope identity, independently authorized operations, row-level filtering, versioned effective scope for resume. Test mode requires explicit local fixture auth; production requires TLS/auth integrated with host. Do not advertise production compliance for dev mode.
+
+## 2. Commit-ordered stream positions — critical invariant
+
+A sequence or identity column is not a safe consumption watermark by itself. Writer A can allocate 101, writer B allocate 102 and commit first; a reader acknowledging 102 can permanently skip 101. Use one `stream_head` row as a transactional publication gate for the first implementation. Every append (including imported events) goes through it.
+
+```text
+BEGIN (READ COMMITTED, synchronous_commit = on)
+  acquire stream_head row FOR UPDATE
+  check caller authorization, existing receipt and request structural equality
+  if identical retry: return stored receipt after transaction ends
+  if conflict: reject without allocating
+  validate exact immutable schema, declaration version/status and context
+  position = last_position + 1
+  recorded_at = max(clock_timestamp(), last_recorded_at)
+  insert receipt; insert event with captured related IDs
+  update stream_head to position and recorded_at
+  pg_notify('i3x_events_wakeup', '')  -- transactional notification, hint only
+COMMIT
+return receipt only after successful commit
+```
+
+Prevalidate outside the gate where safe, then recheck mutable declarations and authorization under a documented lock order. Admin mutations that affect acceptance use the same gate (or compatible locks); never lock declaration then head in another path. `recordedAt` is an acceptance timestamp sampled inside the successful transaction, not a physical commit timestamp; document this precision. Use a monotonic wall-clock clamp to support recorded-time replay; no ordering promise for occurredAt. Enable fsync and synchronous_commit; verify deployment durability rather than claiming zero loss after every conceivable failover. Retried receipts must be subject to authorization, including original event context, and remain available after declaration retirement. Compare parsed JSON structural equality (PostgreSQL jsonb), not raw text or only a digest. Never acknowledge publication if commit outcome is uncertain; retry same ID.
+
+Gate serialization intentionally trades throughput for simple correctness. Batching can be a private ingress optimization, but no public batch publication endpoint is added. Measure before scaling to partition/vector positions. No fixed event rate promised.
+
+## 3. Historical queries
+
+Use a repeatable-read transaction for first-page boundary and scan; subsequent pages restrict `position <= H` where H was the committed head at first page. Apply auth, canonical filters and inclusive/exclusive time bounds, then keyset `(selected_timestamp, event_id COLLATE "C")` ascending. Use explicit collation consistently in both comparisons and indexes (adjust migration indexes for chosen database collation). Fetch limit+1 to know whether another page exists. Page token binds filter, time basis/bounds, scope, stream identity, H and last sort key; limit is not bound. A separate snapshot token cannot be used for consumption. No long-lived DB transaction across HTTP requests. MVP disables trimming; with empty imported provenance report unknown for bounded queries unless completeness is established; unbounded queries availableOnly. Future retention requires trim metadata/coverage evidence for both time bases, snapshot expiry checks and prefix watermark updates under gate. Late occurrence timestamps make occurredAt coverage impossible to infer from the earliest retained row alone. Known gaps return 410; no silent truncation.
+
+## 4. Subscription mechanics
+
+Create/register transaction captures committed head H for live (exclusive); replay starts immediately before first retained position whose recordedAt >= requested instant; if requested instant is in the future, retain a recorded-time lower-bound guard until reached (see open issue below). Resume validates authenticated cursor scope, canonical filter, stream identity and retention. Start at trimmed_through only with explicit earliestAvailable and set historyGapAccepted. Mismatch never eligible for fallback. Keep retired registration rows so IDs cannot be reused. Creation and initial registration are atomic. Registration retries return original start/current progress, without allocating another start position. Subscription creation retry idempotency remains outside v0.4.
+
+For each active registration scan a bounded range of positions strictly greater than acknowledged position (or transient sent position within SSE connection). Read a committed head H and scan in ascending position. Advance a checkpoint only across positions actually examined; do not advance past an undelivered matching event when the response limit is reached. A matching event delivery has its own cursor; after an entire returned batch is processed, checkpoint acknowledges any following examined nonmatches. Empty matches can produce an advancing checkpoint. Persist all issued positions before returning or writing frames; do not infer receipt from socket writes. Bound scanned rows and matching output independently; round-robin registrations for fairness. Reconnect always restarts at ack, not transient send position. Unacknowledged duplicates are allowed; never coalesce.
+
+One sync or SSE delivery operation per subscription: dedicated session-scoped PostgreSQL advisory lock on a stable subscription lock key; use collision-safe key assignment (or handle collision as contention), not a transaction lock held for entire SSE. Keep that connection dedicated, release in finally, and close on errors. Separate short transactions for each dispatch batch, mutations and acknowledgments, locking subscription then registrations in stable order; do not hold row locks across socket writes. Mutations can occur during SSE. Recheck ownership, scope and active status before dispatch; authorization changes invalidate affected cursor coverage, close or halt without leaking content. Authorization races across network writes require a documented boundary; already sent data cannot be recalled.
+
+Ack: validate entire array and lock all targeted registrations before updating any. Verify exact issued token digest belongs to that registration (or recognized idempotent retry); not merely a valid resume token or position less than a max. Enforce issued positions, scope, non-retired registration and valid cursor type. Update ack to max(current, supplied). Preserve issued digests needed for stale retries; MVP keeps them for registration lifetime. Production cleanup policy is unresolved. Consumer may safely quarantine unsupported schemas before cumulative ack. No NACK or server DLQ. Unregister changes status to retired; delete removes subscription; disconnect does neither. Expiration removes subscription state but not stream cursor key. Retention gaps halt individual registrations; other registrations continue. LISTEN/NOTIFY is a latency optimization only, periodic polling is the correctness fallback.
+
+## 5. Cursor codec and filter implementation
+
+Use distinct token purposes (`consumption`, `page`, `snapshot`) with version, deployment stream ID, scope fingerprint, canonical filter hash, position or query fields, and expiry policy if enabled. Encrypt/authenticate claims using an established AEAD library or store opaque random tokens with indexed claims; for the first build choose the latter to avoid leaking internal claims. Persist resume tokens independently of subscriptions and across restart. Keep token metadata bounded by an explicitly documented expiry policy; do not delete live issued ACK evidence while still promising idempotent ACKs. Never use historical tokens as ACK or resume. No SSE Last-Event-ID cross-registration semantics. Tokens must be unguessable, scoped, and redacted from logs. Migration deliberately does not yet include the token registry; add it in milestone 2.
+
+Canonical filters normalize only the equivalences specified in RFC 6: selector sets, predicate conjunction sets, default includeDerivedTypes=false and predicates=[], type-version pairs, JSON object member order, `in` set values. Preserve omitted vs empty selectors and ordinary array order. JSON numbers compare mathematically (including 1 and 1.0), distinct from booleans; use exact decimals on parsing to avoid rounding large integers. Validate JSON Pointer syntax and operators. Use one predicate evaluator for query and subscribe first, then push safe filters into SQL as optimization; never apply SQL LIMIT before accounting for rejected candidates. Derived matching follows immutable versioned ancestry, exact typeVersions independently filters. Context matches acceptance-time captured reference IDs, no automatic descendant expansion. PostgreSQL JSONB comparison alone is not a substitute for all wire predicate semantics.
+
+## 6. Delivery staging and acceptance gates
+
+| Milestone | Deliverables | Acceptance gate |
+|---|---|---|
+| 1 | Compose, migration, fixture loader, durable publication and GET/catalog | Concurrent publishers, commit rollback, lost HTTP receipt, restart and V1/V2 validation |
+| 2 | Filter evaluator, opaque token store, history/query and pagination | Stable snapshot under concurrent writes, late timestamps, canonical filter parity |
+| 3 | Create/list/register/unregister/delete, sync/ack, replay/resume | Independent registrations, atomic ACK, duplicate retry, cursor mismatch, concurrent delivery conflict |
+| 4 | SSE, checkpoint/gap frames, reconnection and scope checks | Dynamic registration, ACK while streaming, disconnect/restart, missed notification fallback |
+| 5 | Host integration, TLS/auth, retention driver, fault-injection harness | Full live kit, coverage gaps, expired cursors, multi-principal revocation, upstream i3X compatibility |
+
+Fixture data: use conformance kit fixture types and randomized event IDs, test only on disposable DB. Add deterministic concurrency tests using two DB sessions (hold first writer at precommit, assert second blocks; reader cannot see future position; release/rollback and verify). Validate PostgreSQL migration in real DB. Run official merged OpenAPI validator and upstream suite before claiming compliance. Advertise optional flags only after implemented and verified. Initial reference MVP may be sync-only and retention-disabled; no server exists in this package yet.
+
+## 7. Open issues / proposed decisions
+
+- Future replay timestamp: a position-only cursor cannot express the future lower bound across recreated registrations unless that bound is also bound to its effective stream scope/claims. Simpler proposal: reject future replay timestamps explicitly (new normative error mapping would require approval), or retain lower bound in cursor and define resume semantics. Do not silently treat as live. Resolve before replay implementation.
+- Derived type matching, scope changes and catalog evolution: define what invalidates old cursors when an authorization policy changes; new types naturally match future all-version subscriptions but historical reinterpretation is not allowed.
+- Publication lock performance, receipt retention/privacy, issued-token cleanup, catalog pagination, subscription-create idempotency, delivery lease implementation and exact integration with the core i3X server are still open. No trimming in MVP avoids false claims of historical completeness; it is not a production retention plan.
+- SQL is scaffolding: application enforces immutable records, schema validation, ancestry cycles, accepted version at publication, issuance semantics and authorization; add least-privilege roles and administrative routines before deployment. No PostgreSQL binary, Docker runtime or psycopg installed in the authoring environment; migration and live behavior not executed.
+
+## 8. Local semantic checks
+
+`python -m pytest -q tests` runs the small in-memory position/checkpoint model. It illustrates design invariants only; it cannot establish PostgreSQL concurrency, durability, API behavior or conformance. The companion RFC and OpenAPI are unchanged v0.4 snapshots. The separate existing conformance kit remains the HTTP test baseline.
