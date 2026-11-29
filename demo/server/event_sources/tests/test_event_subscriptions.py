@@ -231,10 +231,18 @@ def test_live_delivery_redelivery_and_cumulative_acknowledgment(provider):
         item["event"]["eventId"] for item in repeated["deliveries"]
     }
 
+    call(provider.stop())
+    call(provider.start())
+    after_restart = sync(provider, subscription, limit=2)["registrations"][0]
+    assert [item["event"]["eventId"] for item in after_restart["deliveries"]] == [
+        values[0]["eventId"],
+        values[1]["eventId"],
+    ]
+
     acknowledge(
         provider,
         subscription,
-        {"registrationId": "live", "cursor": repeated["checkpointCursor"]},
+        {"registrationId": "live", "cursor": after_restart["checkpointCursor"]},
     )
     last = sync(provider, subscription)["registrations"][0]
     assert [item["event"]["eventId"] for item in last["deliveries"]] == [
@@ -429,6 +437,35 @@ def test_cursor_filter_scope_and_purpose_are_enforced(provider):
             ),
         )
     assert (purpose.value.status, purpose.value.code) == (422, "INVALID_CURSOR")
+
+    changed_scope = call(
+        provider.sync(
+            {
+                "clientId": client_id,
+                "subscriptionId": subscription["subscriptionId"],
+            },
+            principal_id="subscription-test",
+            scope_id="different",
+        )
+    )["registrations"][0]
+    assert changed_scope["error"]["responseDetail"]["code"] == (
+        "CURSOR_SCOPE_MISMATCH"
+    )
+
+    with pytest.raises(EventProviderError) as ack_scope:
+        acknowledge(
+            provider,
+            subscription,
+            {
+                "registrationId": "original",
+                "cursor": delivery["cursor"],
+            },
+            scope="different",
+        )
+    assert (ack_scope.value.status, ack_scope.value.code) == (
+        409,
+        "CURSOR_SCOPE_MISMATCH",
+    )
 
 
 def test_delivery_lease_conflict_is_explicit(provider):
