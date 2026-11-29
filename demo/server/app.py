@@ -16,6 +16,7 @@ from routers.typeDefinitions import typeDefinitions
 from routers.objects import explore, query, update
 from routers.subscriptions import subs, subscription_worker, handle_data_source_update
 from routers.events import events
+from routers.event_subscriptions import event_subscriptions
 from routers.utils import _HTTP_TITLES
 from data_sources.factory import DataSourceFactory
 from event_sources.factory import EventProviderFactory
@@ -283,6 +284,7 @@ app.include_router(query)
 app.include_router(update)
 app.include_router(subs)
 app.include_router(events)
+app.include_router(event_subscriptions)
 
 
 if __name__ == "__main__":

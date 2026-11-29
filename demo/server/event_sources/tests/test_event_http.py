@@ -176,3 +176,95 @@ def test_catalog_publication_and_retrieval_http_contract():
             app_module.config.pop("events", None)
         else:
             app_module.config["events"] = original
+
+
+def test_reliable_subscription_http_contract():
+    missing = object()
+    original = app_module.config.get("events", missing)
+    app_module.config["events"] = {
+        "enabled": True,
+        "provider": {
+            "type": "postgres",
+            "config": {
+                "dsn_env": "I3X_EVENTS_TEST_DATABASE_URL",
+                "catalog_path": str(CATALOG),
+            },
+        },
+    }
+    try:
+        with TestClient(app_module.app) as client:
+            client_id = f"http-subscription-{uuid.uuid4()}"
+            source = f"http-delivery-{uuid.uuid4()}"
+            created = client.post(
+                "/eventsubscriptions",
+                json={
+                    "clientId": client_id,
+                    "registrations": [
+                        {
+                            "registrationId": "production",
+                            "filter": {"sources": [source]},
+                        }
+                    ],
+                },
+            )
+            assert created.status_code == 200
+            subscription = created.json()["result"]
+            assert subscription["registrations"][0]["startCursor"]
+
+            occurrence = {
+                "eventId": f"urn:uuid:{uuid.uuid4()}",
+                "eventType": {
+                    "elementId": "conformance.BatchCompleted",
+                    "version": "1.0.0",
+                },
+                "source": source,
+                "occurredAt": "2026-11-29T22:00:00Z",
+                "payload": {"batchNumber": 11, "actualWeightLb": 2400},
+            }
+            assert client.post("/events", json=occurrence).status_code == 200
+            key = {
+                "clientId": client_id,
+                "subscriptionId": subscription["subscriptionId"],
+            }
+            delivered = client.post(
+                "/eventsubscriptions/sync", json={**key, "limit": 10}
+            )
+            assert delivered.status_code == 200
+            batch = delivered.json()["result"]["registrations"][0]
+            assert batch["deliveries"][0]["event"]["eventId"] == occurrence["eventId"]
+
+            acknowledged = client.post(
+                "/eventsubscriptions/acknowledge",
+                json={
+                    **key,
+                    "acknowledgments": [
+                        {
+                            "registrationId": "production",
+                            "cursor": batch["checkpointCursor"],
+                        }
+                    ],
+                },
+            )
+            assert acknowledged.status_code == 200
+            assert acknowledged.json()["result"] is None
+            assert (
+                client.post("/eventsubscriptions/sync", json=key)
+                .json()["result"]["registrations"][0]["deliveries"]
+                == []
+            )
+
+            listed = client.post(
+                "/eventsubscriptions/list", json={"clientId": client_id}
+            )
+            assert listed.status_code == 200
+            assert listed.json()["result"][0]["subscriptionId"] == key["subscriptionId"]
+
+            assert client.post("/eventsubscriptions/delete", json=key).status_code == 200
+            missing_sync = client.post("/eventsubscriptions/sync", json=key)
+            assert missing_sync.status_code == 404
+            assert missing_sync.json()["responseDetail"]["code"] == "NOT_FOUND"
+    finally:
+        if original is missing:
+            app_module.config.pop("events", None)
+        else:
+            app_module.config["events"] = original

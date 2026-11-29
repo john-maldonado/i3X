@@ -1,0 +1,159 @@
+"""HTTP adapter for reliable Industrial Events subscriptions."""
+
+from typing import List
+
+from fastapi import APIRouter, Depends, Request
+
+from event_sources.models import (
+    EventAcknowledgeModel,
+    EventBatchModel,
+    EventClientModel,
+    EventRegisterModel,
+    EventRegistrationModel,
+    EventSubscriptionCreateModel,
+    EventSubscriptionKeyModel,
+    EventSubscriptionModel,
+    EventSyncModel,
+    EventUnregisterModel,
+    event_wire_dict,
+)
+from models import SuccessResponse
+from .events import (
+    EVENT_ERROR_RESPONSES,
+    get_event_provider,
+    get_event_security_context,
+)
+from .utils import success_response
+
+
+event_subscriptions = APIRouter(prefix="", tags=["Industrial Event Subscriptions"])
+
+
+@event_subscriptions.post(
+    "/eventsubscriptions",
+    operation_id="createEventSubscription",
+    response_model=SuccessResponse[EventSubscriptionModel],
+    response_model_exclude_none=True,
+    responses=EVENT_ERROR_RESPONSES,
+)
+async def create_event_subscription(
+    request: Request,
+    body: EventSubscriptionCreateModel,
+    provider=Depends(get_event_provider),
+):
+    principal_id, scope_id = get_event_security_context(request)
+    result = await provider.create_subscription(
+        event_wire_dict(body), principal_id=principal_id, scope_id=scope_id
+    )
+    return success_response(result)
+
+
+@event_subscriptions.post(
+    "/eventsubscriptions/list",
+    operation_id="listEventSubscriptions",
+    response_model=SuccessResponse[List[EventSubscriptionModel]],
+    response_model_exclude_none=True,
+    responses=EVENT_ERROR_RESPONSES,
+)
+async def list_event_subscriptions(
+    request: Request,
+    body: EventClientModel,
+    provider=Depends(get_event_provider),
+):
+    principal_id, scope_id = get_event_security_context(request)
+    result = await provider.list_subscriptions(
+        body.clientId, principal_id=principal_id, scope_id=scope_id
+    )
+    return success_response(result)
+
+
+@event_subscriptions.post(
+    "/eventsubscriptions/register",
+    operation_id="registerEvents",
+    response_model=SuccessResponse[EventRegistrationModel],
+    response_model_exclude_none=True,
+    responses=EVENT_ERROR_RESPONSES,
+)
+async def register_events(
+    request: Request,
+    body: EventRegisterModel,
+    provider=Depends(get_event_provider),
+):
+    principal_id, scope_id = get_event_security_context(request)
+    result = await provider.register(
+        event_wire_dict(body), principal_id=principal_id, scope_id=scope_id
+    )
+    return success_response(result)
+
+
+@event_subscriptions.post(
+    "/eventsubscriptions/unregister",
+    operation_id="unregisterEvents",
+    response_model=SuccessResponse[None],
+    responses=EVENT_ERROR_RESPONSES,
+)
+async def unregister_events(
+    request: Request,
+    body: EventUnregisterModel,
+    provider=Depends(get_event_provider),
+):
+    principal_id, scope_id = get_event_security_context(request)
+    await provider.unregister(
+        event_wire_dict(body), principal_id=principal_id, scope_id=scope_id
+    )
+    return success_response(None)
+
+
+@event_subscriptions.post(
+    "/eventsubscriptions/acknowledge",
+    operation_id="acknowledgeEvents",
+    response_model=SuccessResponse[None],
+    responses=EVENT_ERROR_RESPONSES,
+)
+async def acknowledge_events(
+    request: Request,
+    body: EventAcknowledgeModel,
+    provider=Depends(get_event_provider),
+):
+    principal_id, scope_id = get_event_security_context(request)
+    await provider.acknowledge(
+        event_wire_dict(body), principal_id=principal_id, scope_id=scope_id
+    )
+    return success_response(None)
+
+
+@event_subscriptions.post(
+    "/eventsubscriptions/sync",
+    operation_id="syncEventSubscription",
+    response_model=SuccessResponse[EventBatchModel],
+    response_model_exclude_none=True,
+    responses=EVENT_ERROR_RESPONSES,
+)
+async def sync_event_subscription(
+    request: Request,
+    body: EventSyncModel,
+    provider=Depends(get_event_provider),
+):
+    principal_id, scope_id = get_event_security_context(request)
+    result = await provider.sync(
+        event_wire_dict(body), principal_id=principal_id, scope_id=scope_id
+    )
+    return success_response(result)
+
+
+@event_subscriptions.post(
+    "/eventsubscriptions/delete",
+    operation_id="deleteEventSubscription",
+    response_model=SuccessResponse[None],
+    responses=EVENT_ERROR_RESPONSES,
+)
+async def delete_event_subscription(
+    request: Request,
+    body: EventSubscriptionKeyModel,
+    provider=Depends(get_event_provider),
+):
+    principal_id, scope_id = get_event_security_context(request)
+    await provider.delete_subscription(
+        event_wire_dict(body), principal_id=principal_id, scope_id=scope_id
+    )
+    return success_response(None)

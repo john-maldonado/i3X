@@ -192,6 +192,142 @@ class EventPageModel(EventWireModel):
     historyCoverage: Literal["complete", "unknown", "availableOnly"]
 
 
+HistoryGapPolicy = Literal["reject", "earliestAvailable"]
+
+
+class EventStartModel(EventWireModel):
+    mode: Literal["live", "replay", "resume"]
+    recordedFrom: Optional[AwareDatetime] = None
+    cursor: Optional[str] = Field(default=None, min_length=1)
+    onHistoryGap: HistoryGapPolicy = "reject"
+
+    @model_validator(mode="before")
+    @classmethod
+    def start_members_cannot_be_null(cls, value):
+        if isinstance(value, dict):
+            for name in ("recordedFrom", "cursor", "onHistoryGap"):
+                if name in value and value[name] is None:
+                    raise ValueError(f"{name} may be omitted but must not be null")
+        return value
+
+    @model_validator(mode="after")
+    def start_shape_matches_mode(self):
+        if self.mode == "live":
+            if self.recordedFrom is not None or self.cursor is not None:
+                raise ValueError("live start does not accept recordedFrom or cursor")
+            if self.onHistoryGap != "reject":
+                raise ValueError("live start does not accept onHistoryGap")
+        elif self.mode == "replay":
+            if self.recordedFrom is None or self.cursor is not None:
+                raise ValueError("replay start requires recordedFrom and forbids cursor")
+        elif self.cursor is None or self.recordedFrom is not None:
+            raise ValueError("resume start requires cursor and forbids recordedFrom")
+        return self
+
+
+class EventRegistrationSpecModel(EventWireModel):
+    registrationId: str = Field(min_length=1)
+    filter: EventFilterModel
+    start: Optional[EventStartModel] = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def registration_members_cannot_be_null(cls, value):
+        if isinstance(value, dict):
+            for name in ("filter", "start"):
+                if name in value and value[name] is None:
+                    raise ValueError(f"{name} may be omitted only where optional")
+        return value
+
+
+class EventSubscriptionCreateModel(EventWireModel):
+    clientId: str = Field(min_length=1)
+    displayName: Optional[str] = Field(default=None, min_length=1)
+    registrations: List[EventRegistrationSpecModel] = Field(default_factory=list)
+
+
+class EventSubscriptionKeyModel(EventWireModel):
+    clientId: str = Field(min_length=1)
+    subscriptionId: str = Field(min_length=1)
+
+
+class EventClientModel(EventWireModel):
+    clientId: str = Field(min_length=1)
+
+
+class EventRegisterModel(EventSubscriptionKeyModel):
+    registration: EventRegistrationSpecModel
+
+
+class EventUnregisterModel(EventSubscriptionKeyModel):
+    registrationId: str = Field(min_length=1)
+
+
+class EventAckItemModel(EventWireModel):
+    registrationId: str = Field(min_length=1)
+    cursor: str = Field(min_length=1)
+
+
+class EventAcknowledgeModel(EventSubscriptionKeyModel):
+    acknowledgments: List[EventAckItemModel] = Field(min_length=1)
+
+
+class EventSyncModel(EventSubscriptionKeyModel):
+    acknowledgments: List[EventAckItemModel] = Field(default_factory=list)
+    limit: int = Field(default=100, ge=1, le=1000)
+
+
+class EventRegistrationModel(EventWireModel):
+    registrationId: str = Field(min_length=1)
+    filter: EventFilterModel
+    startCursor: str = Field(min_length=1)
+    acknowledgedCursor: str = Field(min_length=1)
+    historyGapAccepted: bool
+
+
+class EventSubscriptionModel(EventWireModel):
+    subscriptionId: str = Field(min_length=1)
+    clientId: str = Field(min_length=1)
+    displayName: Optional[str] = Field(default=None, min_length=1)
+    expiresAt: Optional[AwareDatetime] = None
+    registrations: List[EventRegistrationModel]
+
+
+class EventDeliveryModel(EventWireModel):
+    cursor: str = Field(min_length=1)
+    event: EventResponseModel
+    registrationId: str = Field(min_length=1)
+
+
+class EventRegistrationBatchModel(EventWireModel):
+    registrationId: str = Field(min_length=1)
+    deliveries: Optional[List[EventDeliveryModel]] = None
+    checkpointCursor: Optional[str] = Field(default=None, min_length=1)
+    error: Optional[EventErrorResponseModel] = None
+
+    @model_validator(mode="after")
+    def batch_is_success_or_error(self):
+        successful = self.deliveries is not None and self.checkpointCursor is not None
+        failed = self.error is not None
+        if successful == failed:
+            raise ValueError("registration batch must contain success fields or error")
+        return self
+
+
+class EventBatchModel(EventWireModel):
+    registrations: List[EventRegistrationBatchModel]
+
+
+class EventCheckpointModel(EventWireModel):
+    registrationId: str = Field(min_length=1)
+    cursor: str = Field(min_length=1)
+
+
+class EventRetentionGapModel(EventWireModel):
+    registrationId: str = Field(min_length=1)
+    error: EventErrorResponseModel
+
+
 def event_request_dict(event: PublishEventModel) -> Dict[str, Any]:
     """Return a JSON-compatible request preserving omitted optional members."""
 
@@ -207,6 +343,17 @@ def event_query_dict(query: EventQueryModel) -> Dict[str, Any]:
     """Return a JSON-compatible query preserving selector omission semantics."""
 
     return query.model_dump(
+        mode="json",
+        by_alias=True,
+        exclude_unset=True,
+        exclude_none=True,
+    )
+
+
+def event_wire_dict(model: EventWireModel) -> Dict[str, Any]:
+    """Return JSON-compatible wire input while preserving omitted members."""
+
+    return model.model_dump(
         mode="json",
         by_alias=True,
         exclude_unset=True,

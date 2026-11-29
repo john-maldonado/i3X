@@ -50,7 +50,8 @@
                 "min_pool_size": 1,
                 "max_pool_size": 4,
                 "open_timeout_seconds": 10,
-                "snapshot_ttl_seconds": 300
+          "snapshot_ttl_seconds": 300,
+          "subscription_scan_limit": 1000
             }
         }
     },

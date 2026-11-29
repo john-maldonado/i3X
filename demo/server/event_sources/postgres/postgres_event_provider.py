@@ -25,12 +25,20 @@ from ..event_interface import (
 )
 from ..filtering import canonicalize_filter, fingerprint, matches_filter
 from ..models import (
+    EventAcknowledgeModel,
+    EventRegisterModel,
     EventQueryModel,
+    EventSubscriptionCreateModel,
+    EventSubscriptionKeyModel,
+    EventSyncModel,
+    EventUnregisterModel,
     PublishEventModel,
     event_query_dict,
     event_request_dict,
+    event_wire_dict,
 )
 from .catalog_store import reconcile_catalog
+from .subscription_store import PostgresSubscriptionStore
 
 
 class PostgresEventProvider(I3XEventProvider):
@@ -42,6 +50,7 @@ class PostgresEventProvider(I3XEventProvider):
         self._max_pool_size = int(config.get("max_pool_size", 4))
         self._open_timeout = float(config.get("open_timeout_seconds", 10))
         self._snapshot_ttl_seconds = int(config.get("snapshot_ttl_seconds", 300))
+        self._subscription_scan_limit = int(config.get("subscription_scan_limit", 1000))
         configured_catalog = config.get("catalog_path")
         self._catalog_path = None
         if configured_catalog:
@@ -59,9 +68,12 @@ class PostgresEventProvider(I3XEventProvider):
             raise ValueError("open_timeout_seconds must be positive")
         if self._snapshot_ttl_seconds <= 0:
             raise ValueError("snapshot_ttl_seconds must be positive")
+        if self._subscription_scan_limit <= 0:
+            raise ValueError("subscription_scan_limit must be positive")
 
         self._pool: Optional[ConnectionPool] = None
         self._stream_id: Optional[str] = None
+        self._subscriptions: Optional[PostgresSubscriptionStore] = None
 
     @property
     def capabilities(self) -> EventProviderCapabilities:
@@ -113,6 +125,15 @@ class PostgresEventProvider(I3XEventProvider):
                             "Industrial event database migration 002_query_tokens.sql has not been applied"
                         )
                     cursor.execute(
+                        "SELECT column_name FROM information_schema.columns "
+                        "WHERE table_schema = 'i3x_events' AND table_name = 'registration' "
+                        "AND column_name = 'acknowledged_cursor'"
+                    )
+                    if cursor.fetchone() is None:
+                        raise EventProviderConfigurationError(
+                            "Industrial event database migration 003_subscriptions.sql has not been applied"
+                        )
+                    cursor.execute(
                         "SELECT stream_id::text FROM i3x_events.stream_head WHERE singleton = true"
                     )
                     stream = cursor.fetchone()
@@ -124,6 +145,9 @@ class PostgresEventProvider(I3XEventProvider):
                     reconcile_catalog(connection, catalog)
             self._pool = pool
             self._stream_id = stream[0]
+            self._subscriptions = PostgresSubscriptionStore(
+                pool, stream[0], self._subscription_scan_limit
+            )
         except Exception:
             pool.close()
             raise
@@ -134,6 +158,7 @@ class PostgresEventProvider(I3XEventProvider):
     def _stop_sync(self) -> None:
         pool, self._pool = self._pool, None
         self._stream_id = None
+        self._subscriptions = None
         if pool is not None:
             pool.close()
 
@@ -161,6 +186,29 @@ class PostgresEventProvider(I3XEventProvider):
                 "Industrial event provider is not ready",
             )
         return self._pool
+
+    def _require_subscriptions(self) -> PostgresSubscriptionStore:
+        if self._subscriptions is None:
+            raise EventProviderError(
+                503,
+                "TEMPORARILY_UNAVAILABLE",
+                "Industrial event provider is not ready",
+            )
+        return self._subscriptions
+
+    @staticmethod
+    def _validate_subscription_request(model_type, request: Mapping[str, Any]):
+        try:
+            return model_type.model_validate(request)
+        except ValidationError as error:
+            first = error.errors()[0] if error.errors() else {}
+            location = first.get("loc", ())
+            is_filter_error = "filter" in location
+            raise EventProviderError(
+                422 if is_filter_error else 400,
+                "INVALID_FILTER" if is_filter_error else "INVALID_REQUEST",
+                first.get("msg", "Invalid event subscription request"),
+            ) from error
 
     async def list_event_types(
         self,
@@ -809,3 +857,81 @@ class PostgresEventProvider(I3XEventProvider):
         if next_page_cursor is not None:
             result["nextPageCursor"] = next_page_cursor
         return result
+
+    async def create_subscription(
+        self, request: Mapping[str, Any], *, principal_id: str, scope_id: str
+    ) -> Mapping[str, Any]:
+        model = self._validate_subscription_request(
+            EventSubscriptionCreateModel, request
+        )
+        return await asyncio.to_thread(
+            self._require_subscriptions().create_subscription,
+            event_wire_dict(model),
+            principal_id,
+            scope_id,
+        )
+
+    async def list_subscriptions(
+        self, client_id: str, *, principal_id: str, scope_id: str
+    ) -> list[Mapping[str, Any]]:
+        return await asyncio.to_thread(
+            self._require_subscriptions().list_subscriptions,
+            client_id,
+            principal_id,
+            scope_id,
+        )
+
+    async def register(
+        self, request: Mapping[str, Any], *, principal_id: str, scope_id: str
+    ) -> Mapping[str, Any]:
+        model = self._validate_subscription_request(EventRegisterModel, request)
+        return await asyncio.to_thread(
+            self._require_subscriptions().register,
+            event_wire_dict(model),
+            principal_id,
+            scope_id,
+        )
+
+    async def unregister(
+        self, request: Mapping[str, Any], *, principal_id: str, scope_id: str
+    ) -> None:
+        model = self._validate_subscription_request(EventUnregisterModel, request)
+        await asyncio.to_thread(
+            self._require_subscriptions().unregister,
+            event_wire_dict(model),
+            principal_id,
+            scope_id,
+        )
+
+    async def acknowledge(
+        self, request: Mapping[str, Any], *, principal_id: str, scope_id: str
+    ) -> None:
+        model = self._validate_subscription_request(EventAcknowledgeModel, request)
+        await asyncio.to_thread(
+            self._require_subscriptions().acknowledge,
+            event_wire_dict(model),
+            principal_id,
+            scope_id,
+        )
+
+    async def sync(
+        self, request: Mapping[str, Any], *, principal_id: str, scope_id: str
+    ) -> Mapping[str, Any]:
+        model = self._validate_subscription_request(EventSyncModel, request)
+        return await asyncio.to_thread(
+            self._require_subscriptions().sync,
+            event_wire_dict(model),
+            principal_id,
+            scope_id,
+        )
+
+    async def delete_subscription(
+        self, request: Mapping[str, Any], *, principal_id: str, scope_id: str
+    ) -> None:
+        model = self._validate_subscription_request(EventSubscriptionKeyModel, request)
+        await asyncio.to_thread(
+            self._require_subscriptions().delete_subscription,
+            event_wire_dict(model),
+            principal_id,
+            scope_id,
+        )
