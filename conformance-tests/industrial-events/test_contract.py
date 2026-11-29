@@ -49,6 +49,8 @@ def test_operation_ids():
  ('PublishEvent',{'eventId':'e','eventType':{'elementId':'BatchCompleted','version':'1.0.0'},'source':'test','occurredAt':'2026-11-29T12:00:00Z','payload':[]},False),
  ('PublishEvent',{'eventId':'e','eventType':{'elementId':'BatchCompleted','version':'1.0.0'},'source':'test','occurredAt':'2026-11-29T12:00:00Z','payload':42},False),
  ('PublishEvent',{'eventId':'e','eventType':{'elementId':'BatchCompleted','version':'1.0.0'},'source':'test','occurredAt':'2026-11-29T12:00:00Z','payload':None},False),
+ ('PublishEvent',{'eventId':'bad/id','eventType':{'elementId':'BatchCompleted','version':'1.0.0'},'source':'test','occurredAt':'2026-11-29T12:00:00Z','payload':{}},False),
+ ('EventType',{'elementId':'e','namespaceUri':'urn:test','sourceTypeId':'e','displayName':'E','version':'1.0.0','schema':True},False),
  ('PublishEvent',{'eventId':'e','eventType':{'elementId':'BatchCompleted'},'source':'test','occurredAt':'2026-11-29T12:00:00Z','payload':{}},False),
 ])
 def test_examples(name,value,valid):

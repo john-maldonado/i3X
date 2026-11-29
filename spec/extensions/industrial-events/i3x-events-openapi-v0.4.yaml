@@ -422,6 +422,7 @@ paths:
         schema:
           type: string
           minLength: 1
+          pattern: '^(?!\s)(?!.*\s$)(?!.*[/\u0000-\u001F\u007F]).+$'
   /events:
     post:
       operationId: publishEvent
@@ -1377,6 +1378,7 @@ components:
         eventId:
           type: string
           minLength: 1
+          pattern: '^(?!\s)(?!.*\s$)(?!.*[/\u0000-\u001F\u007F]).+$'
         eventType:
           $ref: '#/components/schemas/TypeRef'
         occurredAt:
@@ -1416,6 +1418,7 @@ components:
         eventId:
           type: string
           minLength: 1
+          pattern: '^(?!\s)(?!.*\s$)(?!.*[/\u0000-\u001F\u007F]).+$'
         eventType:
           $ref: '#/components/schemas/TypeRef'
         occurredAt:
@@ -1731,6 +1734,7 @@ components:
         eventId:
           type: string
           minLength: 1
+          pattern: '^(?!\s)(?!.*\s$)(?!.*[/\u0000-\u001F\u007F]).+$'
         recordedAt:
           type: string
           format: date-time

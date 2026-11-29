@@ -117,10 +117,13 @@ Arrays, scalars, and `null` are rejected before schema validation. This intentio
 narrows event payloads relative to the general i3X 1.0 Object value domain and agrees
 with the existing v0.4 OpenAPI shape.
 
+Resolved 2026-11-29: event schemas use object-form JSON Schema documents; boolean
+schemas are unsupported. Event IDs are URL-safe path-segment values: non-empty,
+printable, without `/`, and without leading or trailing whitespace. URNs and UUIDs
+remain valid.
+
 | Topic | Evidence | Proposed resolution / gate |
 |---|---|---|
-| Boolean JSON Schemas | RFC §2 names JSON Schema draft 2020-12, which permits boolean schemas. OpenAPI `EventType.schema` requires an object. | Either state that event schemas must use object-form JSON Schemas or change the OpenAPI schema to allow booleans before catalog validation is finalized. |
-| Event identifier in a path | RFC makes `eventId` an opaque server-wide unique string. OpenAPI only requires a non-empty string, but `GET /events/{eventId}` is ambiguous for identifiers containing `/` after URL decoding/routing. | Constrain event IDs to a path-safe representation or define canonical percent-encoding and routing behavior before Phase 2 retrieval. |
 | Semantic versions | RFC §2 relies on major versions for breaking changes; OpenAPI accepts any non-empty version string. | Enforce Semantic Versioning as catalog semantics only if the working group confirms it is normative rather than advisory. |
 | Version prefix in the demo | RFC/OpenAPI agree that paths are relative to `/v1`; the official demo currently exposes routes at its ASGI root and relies on deployment/base-path handling. | Add extension routes exactly alongside core routes and document the deployment prefix. Do not mount a second app or change existing core URLs in this branch. |
 | Future replay timestamps | The provider blueprint explicitly notes that a position alone cannot preserve a future `recordedFrom` guard across recreated registrations. | Resolve before Phase 4: retain the lower-bound guard in cursor claims/state, or define and map explicit rejection. Never silently turn it into live mode. |
