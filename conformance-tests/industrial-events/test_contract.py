@@ -46,6 +46,9 @@ def test_operation_ids():
  ('RegistrationBatch',{'registrationId':'r','deliveries':[]},False),
  ('RegistrationBatch',{'registrationId':'r','error':{'success':False,'responseDetail':{'title':'Gap','status':410,'detail':'Expired','code':'CURSOR_EXPIRED'}}},True),
  ('PublishEvent',{'eventId':'e','eventType':{'elementId':'BatchCompleted','version':'1.0.0'},'source':'test','occurredAt':'2026-11-29T12:00:00Z','payload':{}},True),
+ ('PublishEvent',{'eventId':'e','eventType':{'elementId':'BatchCompleted','version':'1.0.0'},'source':'test','occurredAt':'2026-11-29T12:00:00Z','payload':[]},False),
+ ('PublishEvent',{'eventId':'e','eventType':{'elementId':'BatchCompleted','version':'1.0.0'},'source':'test','occurredAt':'2026-11-29T12:00:00Z','payload':42},False),
+ ('PublishEvent',{'eventId':'e','eventType':{'elementId':'BatchCompleted','version':'1.0.0'},'source':'test','occurredAt':'2026-11-29T12:00:00Z','payload':None},False),
  ('PublishEvent',{'eventId':'e','eventType':{'elementId':'BatchCompleted'},'source':'test','occurredAt':'2026-11-29T12:00:00Z','payload':{}},False),
 ])
 def test_examples(name,value,valid):

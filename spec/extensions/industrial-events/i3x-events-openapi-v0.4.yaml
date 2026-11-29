@@ -1400,6 +1400,8 @@ components:
           minLength: 1
         payload:
           type: object
+          description: Event payloads are JSON objects; arrays, scalars, and null
+            are invalid before event-schema validation.
           additionalProperties: true
       required:
       - eventId
@@ -1437,6 +1439,8 @@ components:
           minLength: 1
         payload:
           type: object
+          description: Event payloads are JSON objects; arrays, scalars, and null
+            are invalid before event-schema validation.
           additionalProperties: true
         recordedAt:
           type: string

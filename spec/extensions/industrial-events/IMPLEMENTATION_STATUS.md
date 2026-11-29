@@ -112,9 +112,13 @@ The pre-implementation branch head was `95d9ef1`.
 Formal OpenAPI validation and local-reference checks pass. The following are
 semantic issues; none was silently resolved in Phase 1.
 
+Resolved 2026-11-29: event occurrence payloads are restricted to JSON objects.
+Arrays, scalars, and `null` are rejected before schema validation. This intentionally
+narrows event payloads relative to the general i3X 1.0 Object value domain and agrees
+with the existing v0.4 OpenAPI shape.
+
 | Topic | Evidence | Proposed resolution / gate |
 |---|---|---|
-| Payload JSON domain | RFC §2 calls the payload typed and schema-validated but does not restrict its JSON kind. OpenAPI `PublishEvent.payload` and `Event.payload` require an object. | Decide before Phase 2 publication whether object payloads are normative. The implementation will not broaden or narrow the wire contract without approval. |
 | Boolean JSON Schemas | RFC §2 names JSON Schema draft 2020-12, which permits boolean schemas. OpenAPI `EventType.schema` requires an object. | Either state that event schemas must use object-form JSON Schemas or change the OpenAPI schema to allow booleans before catalog validation is finalized. |
 | Event identifier in a path | RFC makes `eventId` an opaque server-wide unique string. OpenAPI only requires a non-empty string, but `GET /events/{eventId}` is ambiguous for identifiers containing `/` after URL decoding/routing. | Constrain event IDs to a path-safe representation or define canonical percent-encoding and routing behavior before Phase 2 retrieval. |
 | Semantic versions | RFC §2 relies on major versions for breaking changes; OpenAPI accepts any non-empty version string. | Enforce Semantic Versioning as catalog semantics only if the working group confirms it is normative rather than advisory. |
