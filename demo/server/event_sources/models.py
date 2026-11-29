@@ -8,6 +8,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    field_serializer,
     field_validator,
     model_validator,
 )
@@ -94,11 +95,19 @@ class PublishEventModel(EventWireModel):
 class EventResponseModel(PublishEventModel):
     recordedAt: AwareDatetime
 
+    @field_serializer("occurredAt", "recordedAt")
+    def serialize_event_instants(self, value: datetime) -> str:
+        return value.isoformat()
+
 
 class PublishReceiptModel(EventWireModel):
     eventId: str = Field(min_length=1)
     recordedAt: AwareDatetime
     duplicate: bool
+
+    @field_serializer("recordedAt")
+    def serialize_recorded_at(self, value: datetime) -> str:
+        return value.isoformat()
 
     @field_validator("eventId")
     @classmethod

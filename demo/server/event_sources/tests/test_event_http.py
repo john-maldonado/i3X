@@ -33,7 +33,15 @@ def test_catalog_publication_and_retrieval_http_contract():
     try:
         with TestClient(app_module.app) as client:
             info = client.get("/info").json()["result"]
-            assert "events" not in info["capabilities"]
+            assert info["capabilities"]["events"] == {
+                "version": "0.4.0",
+                "declarations": True,
+                "publish": True,
+                "payloadFilter": True,
+                "replay": True,
+                "resume": True,
+                "stream": True,
+            }
 
             response = client.get(
                 "/eventtypes", params={"elementId": "conformance.BatchCompleted"}

@@ -2,7 +2,7 @@
 
 from datetime import datetime, timezone
 import hashlib
-from typing import Any, Mapping
+from typing import Any, Mapping, Optional
 
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
@@ -704,6 +704,7 @@ class PostgresSubscriptionStore:
         delivery_limit: int,
         ancestry: Mapping[tuple[str, str], set[str]],
         current_scope_fingerprint: str,
+        transient: Optional[Mapping[str, Any]] = None,
     ) -> Mapping[str, Any]:
         (
             registration_id,
@@ -715,6 +716,10 @@ class PostgresSubscriptionStore:
             future_recorded_from,
             status,
         ) = row
+        if transient is not None and int(transient["position"]) > ack_position:
+            ack_position = int(transient["position"])
+            acknowledged_cursor = transient["cursor"]
+            future_recorded_from = transient.get("futureRecordedFrom")
         if scope_fingerprint != current_scope_fingerprint:
             return {
                 "registrationId": registration_id,
@@ -752,6 +757,11 @@ class PostgresSubscriptionStore:
                 "registrationId": registration_id,
                 "deliveries": [],
                 "checkpointCursor": acknowledged_cursor,
+                "_progress": {
+                    "position": ack_position,
+                    "cursor": acknowledged_cursor,
+                    "futureRecordedFrom": future_recorded_from,
+                },
             }
 
         cursor.execute(
@@ -818,11 +828,22 @@ class PostgresSubscriptionStore:
             "registrationId": registration_id,
             "deliveries": deliveries,
             "checkpointCursor": checkpoint_cursor,
+            "_progress": {
+                "position": checkpoint_position,
+                "cursor": checkpoint_cursor,
+                "futureRecordedFrom": checkpoint_future,
+            },
         }
 
-    def sync(
-        self, request: Mapping[str, Any], principal_id: str, scope_id: str
-    ) -> Mapping[str, Any]:
+    def _dispatch(
+        self,
+        request: Mapping[str, Any],
+        principal_id: str,
+        scope_id: str,
+        *,
+        acquire_delivery_lock: bool,
+        transient_positions: Optional[Mapping[str, Mapping[str, Any]]] = None,
+    ) -> tuple[Mapping[str, Any], dict[str, Mapping[str, Any]]]:
         with self._pool.connection() as connection:
             with connection.transaction():
                 with connection.cursor() as cursor:
@@ -833,16 +854,17 @@ class PostgresSubscriptionStore:
                         principal_id=principal_id,
                         for_update=True,
                     )
-                    cursor.execute(
-                        "SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 0))",
-                        ("i3x-events:" + request["subscriptionId"],),
-                    )
-                    if not cursor.fetchone()[0]:
-                        raise EventProviderError(
-                            409,
-                            "DELIVERY_CONFLICT",
-                            "Another delivery operation is active for this subscription",
+                    if acquire_delivery_lock:
+                        cursor.execute(
+                            "SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 0))",
+                            ("i3x-events:" + request["subscriptionId"],),
                         )
+                        if not cursor.fetchone()[0]:
+                            raise EventProviderError(
+                                409,
+                                "DELIVERY_CONFLICT",
+                                "Another delivery operation is active for this subscription",
+                            )
                     validated = self._validate_acknowledgments(
                         cursor,
                         subscription_id=request["subscriptionId"],
@@ -869,7 +891,7 @@ class PostgresSubscriptionStore:
                     )
                     registrations = cursor.fetchall()
                     if not registrations:
-                        return {"registrations": []}
+                        return {"registrations": []}, {}
                     offset = int(subscription[4]) % len(registrations)
                     registrations = registrations[offset:] + registrations[:offset]
                     cursor.execute(
@@ -880,6 +902,7 @@ class PostgresSubscriptionStore:
                     ancestry = self._load_ancestry(cursor)
                     remaining = int(request.get("limit", 100))
                     batches = []
+                    progress = {}
                     for index, registration in enumerate(registrations):
                         remaining_registrations = len(registrations) - index
                         allocation = (
@@ -898,7 +921,75 @@ class PostgresSubscriptionStore:
                             current_scope_fingerprint=self._scope_fingerprint(
                                 principal_id, scope_id
                             ),
+                            transient=(transient_positions or {}).get(
+                                registration[0]
+                            ),
                         )
+                        if "_progress" in batch:
+                            progress[registration[0]] = batch.pop("_progress")
                         batches.append(batch)
                         remaining -= len(batch.get("deliveries", []))
-                    return {"registrations": batches}
+                    return {"registrations": batches}, progress
+
+    def sync(
+        self, request: Mapping[str, Any], principal_id: str, scope_id: str
+    ) -> Mapping[str, Any]:
+        result, _ = self._dispatch(
+            request,
+            principal_id,
+            scope_id,
+            acquire_delivery_lock=True,
+        )
+        return result
+
+    def acquire_stream_lease(
+        self, request: Mapping[str, Any], principal_id: str
+    ):
+        connection = self._pool.getconn()
+        try:
+            with connection.cursor() as cursor:
+                self._get_subscription(
+                    cursor,
+                    subscription_id=request["subscriptionId"],
+                    client_id=request["clientId"],
+                    principal_id=principal_id,
+                )
+                cursor.execute(
+                    "SELECT pg_try_advisory_lock(hashtextextended(%s, 0))",
+                    ("i3x-events:" + request["subscriptionId"],),
+                )
+                if not cursor.fetchone()[0]:
+                    raise EventProviderError(
+                        409,
+                        "DELIVERY_CONFLICT",
+                        "Another delivery operation is active for this subscription",
+                    )
+            return connection
+        except Exception:
+            self._pool.putconn(connection)
+            raise
+
+    def release_stream_lease(self, connection, subscription_id: str) -> None:
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT pg_advisory_unlock(hashtextextended(%s, 0))",
+                    ("i3x-events:" + subscription_id,),
+                )
+        finally:
+            self._pool.putconn(connection)
+
+    def stream_once(
+        self,
+        request: Mapping[str, Any],
+        principal_id: str,
+        scope_id: str,
+        transient_positions: Mapping[str, Mapping[str, Any]],
+    ) -> tuple[Mapping[str, Any], dict[str, Mapping[str, Any]]]:
+        return self._dispatch(
+            request,
+            principal_id,
+            scope_id,
+            acquire_delivery_lock=False,
+            transient_positions=transient_positions,
+        )

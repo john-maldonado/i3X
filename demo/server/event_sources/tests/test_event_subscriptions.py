@@ -10,6 +10,7 @@ import pytest
 
 from event_sources.event_interface import EventProviderError
 from event_sources.postgres.postgres_event_provider import PostgresEventProvider
+from routers.event_subscriptions import encode_sse_frame
 
 
 DATABASE_URL = os.getenv("I3X_EVENTS_TEST_DATABASE_URL")
@@ -501,3 +502,122 @@ def test_retention_gap_halts_only_affected_registration(provider):
                     "UPDATE i3x_events.stream_head SET trimmed_through = 0 "
                     "WHERE singleton = true"
                 )
+
+
+def test_sse_multiplexes_dynamic_registrations_and_reconnects_from_ack(provider):
+    async def scenario():
+        client_id = f"sse-{uuid.uuid4()}"
+        first_source = f"first-{uuid.uuid4()}"
+        second_source = f"second-{uuid.uuid4()}"
+        subscription = await provider.create_subscription(
+            {
+                "clientId": client_id,
+                "registrations": [registration("first", first_source)],
+            },
+            principal_id="subscription-test",
+            scope_id="all",
+        )
+        key = {
+            "clientId": client_id,
+            "subscriptionId": subscription["subscriptionId"],
+        }
+        frames = await provider.stream(
+            key, principal_id="subscription-test", scope_id="all"
+        )
+
+        async def next_delivery(iterator, registration_id):
+            while True:
+                frame = await asyncio.wait_for(iterator.__anext__(), timeout=3)
+                if (
+                    frame["event"] == "industrial-event"
+                    and frame["data"]["registrationId"] == registration_id
+                ):
+                    return frame["data"]
+
+        try:
+            initial = await asyncio.wait_for(frames.__anext__(), timeout=3)
+            assert initial["event"] == "checkpoint"
+
+            with pytest.raises(EventProviderError) as conflict:
+                await provider.sync(
+                    key, principal_id="subscription-test", scope_id="all"
+                )
+            assert (conflict.value.status, conflict.value.code) == (
+                409,
+                "DELIVERY_CONFLICT",
+            )
+            with pytest.raises(EventProviderError) as second_stream:
+                await provider.stream(
+                    key, principal_id="subscription-test", scope_id="all"
+                )
+            assert second_stream.value.code == "DELIVERY_CONFLICT"
+
+            first_event = event(first_source)
+            await provider.publish_event(
+                first_event, principal_id="subscription-test", scope_id="all"
+            )
+            first_delivery = await next_delivery(frames, "first")
+            assert first_delivery["event"]["eventId"] == first_event["eventId"]
+
+            await provider.register(
+                {
+                    **key,
+                    "registration": registration("second", second_source),
+                },
+                principal_id="subscription-test",
+                scope_id="all",
+            )
+            second_event = event(second_source)
+            await provider.publish_event(
+                second_event, principal_id="subscription-test", scope_id="all"
+            )
+            second_delivery = await next_delivery(frames, "second")
+            assert second_delivery["event"]["eventId"] == second_event["eventId"]
+
+            await provider.acknowledge(
+                {
+                    **key,
+                    "acknowledgments": [
+                        {
+                            "registrationId": "first",
+                            "cursor": first_delivery["cursor"],
+                        },
+                        {
+                            "registrationId": "second",
+                            "cursor": second_delivery["cursor"],
+                        },
+                    ],
+                },
+                principal_id="subscription-test",
+                scope_id="all",
+            )
+        finally:
+            await frames.aclose()
+
+        reconnected = await provider.stream(
+            key, principal_id="subscription-test", scope_id="all"
+        )
+        try:
+            next_event = event(first_source)
+            await provider.publish_event(
+                next_event, principal_id="subscription-test", scope_id="all"
+            )
+            delivery = await next_delivery(reconnected, "first")
+            assert delivery["event"]["eventId"] == next_event["eventId"]
+        finally:
+            await reconnected.aclose()
+
+    asyncio.run(scenario())
+
+
+def test_sse_frame_encoding_uses_named_event_and_json_data():
+    frame = encode_sse_frame(
+        {
+            "event": "checkpoint",
+            "data": {"registrationId": "reg-1", "cursor": "opaque"},
+        }
+    )
+    assert frame == (
+        'event: checkpoint\n'
+        'data: {"registrationId":"reg-1","cursor":"opaque"}\n\n'
+    )

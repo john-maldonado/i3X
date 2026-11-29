@@ -25,8 +25,9 @@ def test_application_starts_and_stops_enabled_event_provider():
         with TestClient(app_module.app) as client:
             provider = client.app.state.event_provider
             assert asyncio.run(provider.health())["ready"] is True
-            # Phase 1 is lifecycle-only, so the incomplete baseline is not advertised.
-            assert "events" not in client.get("/info").json()["result"]["capabilities"]
+            capabilities = client.get("/info").json()["result"]["capabilities"]
+            assert capabilities["events"]["version"] == "0.4.0"
+            assert capabilities["events"]["stream"] is True
         assert asyncio.run(provider.health())["ready"] is False
     finally:
         if original is missing:

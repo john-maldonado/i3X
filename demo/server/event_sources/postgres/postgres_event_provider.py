@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 import os
 from pathlib import Path
 import secrets
-from typing import Any, Mapping, Optional
+from typing import Any, AsyncIterator, Mapping, Optional
 
 from jsonschema import Draft202012Validator
 from pydantic import ValidationError
@@ -51,6 +51,7 @@ class PostgresEventProvider(I3XEventProvider):
         self._open_timeout = float(config.get("open_timeout_seconds", 10))
         self._snapshot_ttl_seconds = int(config.get("snapshot_ttl_seconds", 300))
         self._subscription_scan_limit = int(config.get("subscription_scan_limit", 1000))
+        self._stream_poll_seconds = float(config.get("stream_poll_seconds", 0.25))
         configured_catalog = config.get("catalog_path")
         self._catalog_path = None
         if configured_catalog:
@@ -70,6 +71,8 @@ class PostgresEventProvider(I3XEventProvider):
             raise ValueError("snapshot_ttl_seconds must be positive")
         if self._subscription_scan_limit <= 0:
             raise ValueError("subscription_scan_limit must be positive")
+        if self._stream_poll_seconds <= 0:
+            raise ValueError("stream_poll_seconds must be positive")
 
         self._pool: Optional[ConnectionPool] = None
         self._stream_id: Optional[str] = None
@@ -77,14 +80,14 @@ class PostgresEventProvider(I3XEventProvider):
 
     @property
     def capabilities(self) -> EventProviderCapabilities:
-        # Catalog, declaration, publication and retrieval are implemented in Phase 2.
-        # The mandatory baseline also requires history and subscriptions, so the
-        # extension remains absent from /info until those later phases are complete.
         return EventProviderCapabilities(
-            baseline=False,
+            baseline=True,
             declarations=True,
             publish=True,
             payload_filter=True,
+            replay=True,
+            resume=True,
+            stream=True,
         )
 
     async def start(self) -> None:
@@ -935,3 +938,71 @@ class PostgresEventProvider(I3XEventProvider):
             principal_id,
             scope_id,
         )
+
+    async def stream(
+        self, request: Mapping[str, Any], *, principal_id: str, scope_id: str
+    ) -> AsyncIterator[Mapping[str, Any]]:
+        model = self._validate_subscription_request(EventSubscriptionKeyModel, request)
+        normalized = event_wire_dict(model)
+        subscriptions = self._require_subscriptions()
+        lease = await asyncio.to_thread(
+            subscriptions.acquire_stream_lease, normalized, principal_id
+        )
+
+        async def generate():
+            transient_positions: dict[str, Mapping[str, Any]] = {}
+            checkpoint_tokens: dict[str, str] = {}
+            reported_gaps: set[str] = set()
+            try:
+                while True:
+                    batch, progress = await asyncio.to_thread(
+                        subscriptions.stream_once,
+                        {**normalized, "limit": 100},
+                        principal_id,
+                        scope_id,
+                        transient_positions,
+                    )
+                    transient_positions.update(progress)
+                    emitted = False
+                    for registration in batch["registrations"]:
+                        registration_id = registration["registrationId"]
+                        if "error" in registration:
+                            detail = registration["error"]["responseDetail"]
+                            if detail["code"] == "HISTORY_UNAVAILABLE":
+                                if registration_id not in reported_gaps:
+                                    reported_gaps.add(registration_id)
+                                    emitted = True
+                                    yield {
+                                        "event": "retention-gap",
+                                        "data": {
+                                            "registrationId": registration_id,
+                                            "error": registration["error"],
+                                        },
+                                    }
+                                continue
+                            raise EventProviderError(
+                                detail["status"], detail["code"], detail["detail"]
+                            )
+                        for delivery in registration["deliveries"]:
+                            emitted = True
+                            yield {"event": "industrial-event", "data": delivery}
+                        checkpoint = registration["checkpointCursor"]
+                        if checkpoint_tokens.get(registration_id) != checkpoint:
+                            checkpoint_tokens[registration_id] = checkpoint
+                            emitted = True
+                            yield {
+                                "event": "checkpoint",
+                                "data": {
+                                    "registrationId": registration_id,
+                                    "cursor": checkpoint,
+                                },
+                            }
+                    await asyncio.sleep(0 if emitted else self._stream_poll_seconds)
+            finally:
+                await asyncio.to_thread(
+                    subscriptions.release_stream_lease,
+                    lease,
+                    normalized["subscriptionId"],
+                )
+
+        return generate()

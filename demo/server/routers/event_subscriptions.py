@@ -1,8 +1,11 @@
 """HTTP adapter for reliable Industrial Events subscriptions."""
 
+import json
 from typing import List
 
 from fastapi import APIRouter, Depends, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import StreamingResponse
 
 from event_sources.models import (
     EventAcknowledgeModel,
@@ -29,11 +32,21 @@ from .utils import success_response
 event_subscriptions = APIRouter(prefix="", tags=["Industrial Event Subscriptions"])
 
 
+def encode_sse_frame(frame) -> str:
+    data = json.dumps(
+        jsonable_encoder(frame["data"]),
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    return f"event: {frame['event']}\ndata: {data}\n\n"
+
+
 @event_subscriptions.post(
     "/eventsubscriptions",
     operation_id="createEventSubscription",
     response_model=SuccessResponse[EventSubscriptionModel],
     response_model_exclude_none=True,
+    response_model_exclude_unset=True,
     responses=EVENT_ERROR_RESPONSES,
 )
 async def create_event_subscription(
@@ -53,6 +66,7 @@ async def create_event_subscription(
     operation_id="listEventSubscriptions",
     response_model=SuccessResponse[List[EventSubscriptionModel]],
     response_model_exclude_none=True,
+    response_model_exclude_unset=True,
     responses=EVENT_ERROR_RESPONSES,
 )
 async def list_event_subscriptions(
@@ -72,6 +86,7 @@ async def list_event_subscriptions(
     operation_id="registerEvents",
     response_model=SuccessResponse[EventRegistrationModel],
     response_model_exclude_none=True,
+    response_model_exclude_unset=True,
     responses=EVENT_ERROR_RESPONSES,
 )
 async def register_events(
@@ -139,6 +154,33 @@ async def sync_event_subscription(
         event_wire_dict(body), principal_id=principal_id, scope_id=scope_id
     )
     return success_response(result)
+
+
+@event_subscriptions.post(
+    "/eventsubscriptions/stream",
+    operation_id="streamEventSubscription",
+    response_class=StreamingResponse,
+    responses=EVENT_ERROR_RESPONSES,
+)
+async def stream_event_subscription(
+    request: Request,
+    body: EventSubscriptionKeyModel,
+    provider=Depends(get_event_provider),
+):
+    principal_id, scope_id = get_event_security_context(request)
+    frames = await provider.stream(
+        event_wire_dict(body), principal_id=principal_id, scope_id=scope_id
+    )
+
+    async def encode_frames():
+        async for frame in frames:
+            yield encode_sse_frame(frame)
+
+    return StreamingResponse(
+        encode_frames(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @event_subscriptions.post(

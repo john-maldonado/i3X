@@ -156,7 +156,7 @@ class I3XEventProvider(ABC):
     ) -> Mapping[str, Any]:
         self._unsupported("sync")
 
-    def stream(
+    async def stream(
         self, request: Mapping[str, Any], *, principal_id: str, scope_id: str
     ) -> AsyncIterator[Mapping[str, Any]]:
         self._unsupported("stream")
