@@ -237,18 +237,27 @@ async def event_provider_exception_handler(request: Request, exc: EventProviderE
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
     errors = exc.errors()
     first = errors[0] if errors else {}
-    loc = ".".join(str(p) for p in first.get("loc", []) if p != "body")
+    location = [p for p in first.get("loc", []) if p != "body"]
+    loc = ".".join(str(p) for p in location)
     msg = first.get("msg", "Invalid request")
     is_event_request = request.url.path.startswith("/event")
+    is_event_filter = request.url.path == "/events/query" and "filter" in location
     detail = f"{loc}: {msg}" if loc else msg
+    status = 422 if is_event_filter else 400
     content = {
         "success": False,
-        "responseDetail": {"title": "Bad Request", "status": 400, "detail": detail},
+        "responseDetail": {
+            "title": _HTTP_TITLES.get(status, "Error"),
+            "status": status,
+            "detail": detail,
+        },
     }
     if is_event_request:
-        content["responseDetail"]["code"] = "INVALID_REQUEST"
+        content["responseDetail"]["code"] = (
+            "INVALID_FILTER" if is_event_filter else "INVALID_REQUEST"
+        )
     return JSONResponse(
-        status_code=400,
+        status_code=status,
         content=content,
     )
 

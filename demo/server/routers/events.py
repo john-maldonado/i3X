@@ -8,10 +8,13 @@ from event_sources.event_interface import EventProviderError
 from event_sources.models import (
     EventDeclarationResponseModel,
     EventErrorResponseModel,
+    EventPageModel,
+    EventQueryModel,
     EventResponseModel,
     EventTypeResponseModel,
     PublishEventModel,
     PublishReceiptModel,
+    event_query_dict,
     event_request_dict,
     validate_event_id,
 )
@@ -133,6 +136,27 @@ async def publish_event(
         scope_id=scope_id,
     )
     return success_response(receipt)
+
+
+@events.post(
+    "/events/query",
+    operation_id="queryEvents",
+    response_model=SuccessResponse[EventPageModel],
+    response_model_exclude_none=True,
+    responses=EVENT_ERROR_RESPONSES,
+)
+async def query_events(
+    request: Request,
+    query: EventQueryModel,
+    provider=Depends(get_event_provider),
+):
+    principal_id, scope_id = get_event_security_context(request)
+    page = await provider.query_events(
+        event_query_dict(query),
+        principal_id=principal_id,
+        scope_id=scope_id,
+    )
+    return success_response(page)
 
 
 @events.get(

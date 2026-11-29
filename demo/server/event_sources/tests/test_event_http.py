@@ -55,13 +55,14 @@ def test_catalog_publication_and_retrieval_http_contract():
             )
 
             event_id = f"urn:uuid:{uuid.uuid4()}"
+            source = f"http-integration-{uuid.uuid4()}"
             event = {
                 "eventId": event_id,
                 "eventType": {
                     "elementId": "conformance.BatchCompleted",
                     "version": "2.0.0",
                 },
-                "source": "http-integration",
+                "source": source,
                 "occurredAt": "2026-11-29T20:30:00Z",
                 "declarationId": "demo-batch-completed",
                 "payload": {
@@ -83,6 +84,63 @@ def test_catalog_publication_and_retrieval_http_contract():
             assert retrieved.json()["result"]["recordedAt"] == (
                 first.json()["result"]["recordedAt"]
             )
+
+            history = client.post(
+                "/events/query",
+                json={
+                    "filter": {
+                        "sources": [source],
+                        "predicates": [
+                            {
+                                "path": "/payload/actualWeightLb",
+                                "operator": "gte",
+                                "value": 2398.5,
+                            }
+                        ],
+                    },
+                    "timeBasis": "occurredAt",
+                    "limit": 10,
+                },
+            )
+            assert history.status_code == 200
+            page = history.json()["result"]
+            assert page["historyCoverage"] == "availableOnly"
+            assert page["snapshotCursor"]
+            assert [item["eventId"] for item in page["events"]] == [event_id]
+
+            invalid_filter = client.post(
+                "/events/query",
+                json={
+                    "filter": {
+                        "predicates": [
+                            {
+                                "path": "/payload/actualWeightLb",
+                                "operator": "in",
+                                "value": 2398.5,
+                            }
+                        ]
+                    }
+                },
+            )
+            assert invalid_filter.status_code == 422
+            assert invalid_filter.json()["responseDetail"]["code"] == "INVALID_FILTER"
+
+            invalid_operator = client.post(
+                "/events/query",
+                json={
+                    "filter": {
+                        "predicates": [
+                            {
+                                "path": "/payload/actualWeightLb",
+                                "operator": "matches",
+                                "value": 2398.5,
+                            }
+                        ]
+                    }
+                },
+            )
+            assert invalid_operator.status_code == 422
+            assert invalid_operator.json()["responseDetail"]["code"] == "INVALID_FILTER"
 
             conflict = {
                 **event,
