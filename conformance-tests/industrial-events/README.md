@@ -51,4 +51,8 @@ All six approved recommendations are now incorporated: client-assigned registrat
 
 ## Recorded local run
 
-58 offline checks passed; 11 skipped (10 live tests without a configured server and formal OpenAPI validation dependency unavailable). No live server tested.
+On 2026-11-29, 64 contract checks passed, including formal OpenAPI 3.1
+validation. Ten live tests were skipped because the mandatory subscription baseline
+is not complete and the demo therefore does not advertise `capabilities.events`.
+Provider and HTTP integration behavior is exercised separately by the demo-server
+PostgreSQL test suite.

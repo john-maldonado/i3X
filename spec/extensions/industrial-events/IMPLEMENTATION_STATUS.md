@@ -18,7 +18,7 @@ The pre-implementation branch head was `95d9ef1`.
   semantic checks, conformance starter, demo architecture, and i3X 1.0
   implementation guide reviewed.
 - [x] Industrial Events semantic model: 6 passed.
-- [x] Industrial Events contract suite: 59 passed, including formal OpenAPI 3.1
+- [x] Industrial Events contract suite: 64 passed, including formal OpenAPI 3.1
   validation; 10 live tests skipped because no event HTTP implementation existed.
 - [x] Core conformance-suite self-test: all eight reference scenarios passed.
 - [x] Demo server unit baseline: 17 passed, 1 known SSE harness skip.
@@ -72,14 +72,16 @@ The pre-implementation branch head was `95d9ef1`.
 
 ### Phase 3 — historical queries
 
-- [ ] Implement one canonical filter validator/evaluator shared with subscriptions.
-- [ ] Add opaque random snapshot/page token persistence with purpose, stream, scope,
+- [x] Implement one canonical filter validator/evaluator shared with subscriptions.
+- [x] Add opaque random snapshot/page token persistence with purpose, stream, scope,
   canonical query, high-water position, sort key, and expiry metadata.
-- [ ] Implement occurred/recorded time bases, half-open bounds, exact ordering, and
+- [x] Implement occurred/recorded time bases, half-open bounds, exact ordering, and
   keyset pagination over a fixed ingestion boundary.
-- [ ] Implement explicit `complete`, `unknown`, and `availableOnly` coverage and
-  fail known gaps or lost snapshots without silent restart.
-- [ ] Test late occurrence timestamps, concurrent publication, cursor mismatch,
+- [x] Implement explicit coverage reporting. Open-ended queries return
+  `availableOnly`; bounded queries return `unknown` because no import provenance
+  establishes `complete`. Trimming remains disabled, so the provider cannot create
+  a known retained-history gap; expired snapshots fail without silent restart.
+- [x] Test late occurrence timestamps, concurrent publication, cursor mismatch,
   snapshot expiry, and predicate/filter parity.
 
 ### Phase 4 — reliable subscriptions
@@ -110,6 +112,20 @@ The pre-implementation branch head was `95d9ef1`.
 - [ ] Provide a synthetic manufacturing fixture and reproducible end-to-end demo.
 - [ ] Advertise the baseline events object and only the verified optional flags.
 
+## Latest validation
+
+Phase 3 validation on 2026-11-29:
+
+- Demo server with live PostgreSQL: 77 passed, 1 pre-existing SSE harness skip.
+- Industrial Events contract: 64 passed, including formal OpenAPI validation;
+  10 live baseline/subscription scenarios remain skipped until Phase 4 is complete
+  and the events capability can be advertised honestly.
+- Fresh PostgreSQL 16.16 database: migrations 001 and 002 applied automatically;
+  the event log, token registry, and three Phase 3 indexes were verified.
+- Core conformance-suite self-test: all eight reference scenarios passed.
+- Core i3X conformance against the demo: 55 passed, 0 failed, 3 skipped,
+  2 expected development advisories; verdict **1.0 Compatible**.
+
 ## Contract inconsistencies and unresolved ambiguities
 
 Formal OpenAPI validation and local-reference checks pass. The following are
@@ -125,6 +141,12 @@ schemas are unsupported. Event IDs are URL-safe path-segment values: non-empty,
 printable, without `/`, and without leading or trailing whitespace. URNs and UUIDs
 remain valid.
 
+Resolved 2026-11-29: historical snapshot and page cursors are unguessable opaque
+random tokens backed by the PostgreSQL token registry. Their lifetime is an
+infrastructure setting (`snapshot_ttl_seconds`, default 300 seconds); expiry returns
+410 `SNAPSHOT_EXPIRED`. Query identity excludes only `limit` and binds the canonical
+filter, time basis, bounds, stream, principal, and authorization scope.
+
 | Topic | Evidence | Proposed resolution / gate |
 |---|---|---|
 | Semantic versions | RFC §2 relies on major versions for breaking changes; OpenAPI accepts any non-empty version string. | Enforce Semantic Versioning as catalog semantics only if the working group confirms it is normative rather than advisory. |
@@ -132,7 +154,7 @@ remain valid.
 | Future replay timestamps | The provider blueprint explicitly notes that a position alone cannot preserve a future `recordedFrom` guard across recreated registrations. | Resolve before Phase 4: retain the lower-bound guard in cursor claims/state, or define and map explicit rejection. Never silently turn it into live mode. |
 | Principal and scope identity | RFC §7 requires independent authorization and scope-bound cursors; the demo has no production authentication adapter and accepts anonymous development requests. | Define a stable auth adapter and explicit local-test principal before event endpoints or resume are advertised. Production conformance cannot be claimed in anonymous mode. |
 | Historical completeness provenance | RFC §4 requires explicit coverage and known-gap failures. Migration 001 tracks a position prefix but not imported time-range provenance. | With trimming disabled, report open ranges as `availableOnly`; report bounded coverage `unknown` unless fixture/import provenance proves completeness. Add retention evidence before claiming `complete` generally. |
-| Cursor/token expiry and cleanup | RFC allows cursor expiry but does not set a lifetime; the blueprint leaves issued-token cleanup unresolved. | Make expiry an infrastructure setting, persist purpose-specific tokens, and document the promise before implementing cleanup. Never delete evidence still required for idempotent acknowledgment. |
+| Cursor-token cleanup | RFC allows cursor expiry but does not prescribe registry cleanup. Historical expiry is now configurable, but automatic deletion is not implemented. | Add bounded cleanup with Phase 4 consumption-token rules. Never delete evidence still required for idempotent acknowledgment. |
 
 Other provisional items already called out by RFC §10—relationship names, separate
 acknowledge endpoint, registration batch/error shape, atomic acknowledgment arrays,
