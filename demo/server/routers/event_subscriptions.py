@@ -30,6 +30,11 @@ from .utils import success_response
 
 
 event_subscriptions = APIRouter(prefix="", tags=["Industrial Event Subscriptions"])
+SSE_RESPONSE_HEADERS = {
+    "Cache-Control": "no-cache",
+    "Content-Encoding": "identity",
+    "X-Accel-Buffering": "no",
+}
 
 
 def encode_sse_frame(frame) -> str:
@@ -179,7 +184,7 @@ async def stream_event_subscription(
     return StreamingResponse(
         encode_frames(),
         media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        headers=SSE_RESPONSE_HEADERS,
     )
 
 

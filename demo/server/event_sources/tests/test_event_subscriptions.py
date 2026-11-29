@@ -10,7 +10,7 @@ import pytest
 
 from event_sources.event_interface import EventProviderError
 from event_sources.postgres.postgres_event_provider import PostgresEventProvider
-from routers.event_subscriptions import encode_sse_frame
+from routers.event_subscriptions import SSE_RESPONSE_HEADERS, encode_sse_frame
 
 
 DATABASE_URL = os.getenv("I3X_EVENTS_TEST_DATABASE_URL")
@@ -707,3 +707,4 @@ def test_sse_frame_encoding_uses_named_event_and_json_data():
         'event: checkpoint\n'
         'data: {"registrationId":"reg-1","cursor":"opaque"}\n\n'
     )
+    assert SSE_RESPONSE_HEADERS["Content-Encoding"] == "identity"
