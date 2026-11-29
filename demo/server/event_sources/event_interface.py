@@ -97,11 +97,17 @@ class I3XEventProvider(ABC):
         namespace_uri: Optional[str] = None,
         element_id: Optional[str] = None,
         version: Optional[str] = None,
+        principal_id: str,
+        scope_id: str,
     ) -> List[Mapping[str, Any]]:
         self._unsupported("list_event_types")
 
     async def list_event_declarations(
-        self, *, filters: Mapping[str, Any]
+        self,
+        *,
+        filters: Mapping[str, Any],
+        principal_id: str,
+        scope_id: str,
     ) -> List[Mapping[str, Any]]:
         self._unsupported("list_event_declarations")
 

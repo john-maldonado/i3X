@@ -47,7 +47,9 @@ def test_capabilities_are_not_public_until_baseline_is_complete():
 def test_unimplemented_provider_operation_has_stable_error():
     provider = PostgresEventProvider({"dsn_env": "I3X_EVENTS_TEST_DATABASE_URL"})
     with pytest.raises(EventProviderError) as error:
-        asyncio.run(provider.list_event_types())
+        asyncio.run(
+            provider.query_events({}, principal_id="test", scope_id="test-scope")
+        )
     assert (error.value.status, error.value.code) == (501, "CAPABILITY_UNSUPPORTED")
 
 

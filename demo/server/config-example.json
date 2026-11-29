@@ -38,10 +38,15 @@
     },
     "events": {
         "enabled": false,
+        "development_security": {
+            "principal_id": "local-development",
+            "scope_id": "development-all"
+        },
         "provider": {
             "type": "postgres",
             "config": {
                 "dsn_env": "I3X_EVENTS_DATABASE_URL",
+                "catalog_path": "event_sources/fixtures/manufacturing.json",
                 "min_pool_size": 1,
                 "max_pool_size": 4,
                 "open_timeout_seconds": 10

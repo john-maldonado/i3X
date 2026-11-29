@@ -1,0 +1,100 @@
+{
+  "eventTypes": [
+    {
+      "elementId": "conformance.BatchCompleted",
+      "namespaceUri": "urn:i3x:conformance",
+      "sourceTypeId": "BatchCompleted",
+      "displayName": "Batch Completed",
+      "version": "1.0.0",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "batchNumber": {"type": "integer"},
+          "actualWeightLb": {"type": "number"}
+        },
+        "required": ["batchNumber", "actualWeightLb"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "elementId": "conformance.BatchCompleted",
+      "namespaceUri": "urn:i3x:conformance",
+      "sourceTypeId": "BatchCompleted",
+      "displayName": "Batch Completed",
+      "version": "2.0.0",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "batchNumber": {"type": "integer"},
+          "actualWeightLb": {"type": "number"},
+          "disposition": {"type": "string"}
+        },
+        "required": ["batchNumber", "actualWeightLb", "disposition"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "elementId": "demo.EquipmentEvent",
+      "namespaceUri": "urn:i3x:demo:manufacturing",
+      "sourceTypeId": "EquipmentEvent",
+      "displayName": "Equipment Event",
+      "version": "1.0.0",
+      "abstract": true,
+      "schema": {
+        "type": "object",
+        "properties": {"equipmentId": {"type": "string"}},
+        "required": ["equipmentId"]
+      }
+    },
+    {
+      "elementId": "demo.MachineAlarm",
+      "namespaceUri": "urn:i3x:demo:manufacturing",
+      "sourceTypeId": "MachineAlarm",
+      "displayName": "Machine Alarm",
+      "version": "1.0.0",
+      "baseType": {"elementId": "demo.EquipmentEvent", "version": "1.0.0"},
+      "schema": {
+        "type": "object",
+        "properties": {
+          "severity": {"type": "integer", "minimum": 1, "maximum": 5},
+          "message": {"type": "string"}
+        },
+        "required": ["severity", "message"]
+      }
+    }
+  ],
+  "eventDeclarations": [
+    {
+      "elementId": "demo-batch-completed",
+      "displayName": "Demo Batch Completed",
+      "eventTypeId": "conformance.BatchCompleted",
+      "supportedVersions": ["1.0.0", "2.0.0"],
+      "status": "active",
+      "references": []
+    },
+    {
+      "elementId": "machine-alarm-template",
+      "displayName": "Machine Alarm Template",
+      "eventTypeId": "demo.MachineAlarm",
+      "supportedVersions": ["1.0.0"],
+      "status": "active",
+      "templateForTypeElementId": "work-center-type",
+      "references": []
+    },
+    {
+      "elementId": "pump-101-machine-alarm",
+      "displayName": "Pump 101 Machine Alarm",
+      "eventTypeId": "demo.MachineAlarm",
+      "supportedVersions": ["1.0.0"],
+      "status": "active",
+      "inheritedFrom": "machine-alarm-template",
+      "instanceElementId": "pump-101",
+      "references": [
+        {
+          "relationshipTypeElementId": "DeclaredAt",
+          "targetElementId": "pump-101"
+        }
+      ]
+    }
+  ]
+}
