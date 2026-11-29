@@ -106,18 +106,21 @@ The pre-implementation branch head was `95d9ef1`.
 - [x] Run the complete upstream i3X suite with no regressions.
 - [x] Run all live Industrial Events scenarios and record passes separately from
   skips.
-- [ ] Add restart, concurrency, durability, retention, authorization, and fault-
+- [x] Add restart, concurrency, durability, retention, authorization, and fault-
   injection harnesses.
-- [ ] Document TLS/auth integration, deployment, migrations, backup/restore, and
+- [x] Document TLS/auth integration, deployment, migrations, backup/restore, and
   operational retention responsibilities.
-- [ ] Provide a synthetic manufacturing fixture and reproducible end-to-end demo.
+- [x] Provide a synthetic manufacturing fixture and reproducible end-to-end demo.
 - [x] Advertise the baseline events object and only the verified optional flags.
 
 ## Latest validation
 
 Phase 4 validation on 2026-11-29:
 
-- Demo server with live PostgreSQL: 87 passed, 1 pre-existing core SSE harness skip.
+- Demo server with live PostgreSQL: 87 passed; one pre-existing core SSE harness
+  and the explicitly opt-in Docker restart test skipped in the ordinary run.
+- Docker restart fault injection: 1 passed; the retained occurrence and
+  unacknowledged delivery both survived a real PostgreSQL container restart.
 - Industrial Events contract: 64 passed, including formal OpenAPI validation;
   all 10 live Industrial Events scenarios passed against FastAPI and PostgreSQL.
 - Fresh PostgreSQL 16.16 database: migrations 001, 002, and 003 applied
@@ -125,6 +128,8 @@ Phase 4 validation on 2026-11-29:
 - Core conformance-suite self-test: all eight reference scenarios passed.
 - Core i3X conformance against the demo: 55 passed, 0 failed, 3 skipped,
   2 expected development advisories; verdict **1.0 Compatible**.
+- Synthetic manufacturing demonstration: 3 published, 3 delivered and
+  acknowledged, 2 matched the weight predicate, and all 3 replayed.
 
 ## Contract inconsistencies and unresolved ambiguities
 

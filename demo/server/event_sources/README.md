@@ -200,3 +200,7 @@ docker compose -f demo/server/event_sources/postgres/compose.yaml down
 To recreate the disposable database from all migrations, add `--volumes`; this
 permanently deletes the Compose event database volume and must never be used on a
 non-disposable deployment.
+
+See [OPERATIONS.md](OPERATIONS.md) for rollout, TLS/auth integration,
+backup/restore, retention, monitoring, fault injection, and the reproducible
+synthetic manufacturing demonstration.

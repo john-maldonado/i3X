@@ -19,7 +19,7 @@ This is a FastAPI-based HTTP server that implements the RFC 001 compliant i3X (I
   - `event_interface.py`: Backend-neutral catalog, event, query, and subscription interface
   - `catalog.py`: Strict immutable event type/declaration fixture validation
   - `postgres/`: PostgreSQL catalog, durable publication, stable history, reliable subscriptions/SSE, migrations, and disposable Compose environment
-  - See `event_sources/README.md` for extension status and development setup
+  - See `event_sources/README.md` for extension status and development setup, and `event_sources/OPERATIONS.md` for deployment and recovery guidance
 - **routers/**: API endpoint implementations organized by functionality (use dependency injection for data access)
   - `namespaces.py`: Namespace operations (RFC 4.1.1)
   - `typeDefinitions.py`: Type and relationship type definitions (RFC 4.1.2-4.1.5)
