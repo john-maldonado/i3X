@@ -467,6 +467,55 @@ def test_cursor_filter_scope_and_purpose_are_enforced(provider):
         "CURSOR_SCOPE_MISMATCH",
     )
 
+    assert (
+        call(
+            provider.list_subscriptions(
+                client_id, principal_id="different-principal", scope_id="all"
+            )
+        )
+        == []
+    )
+    with pytest.raises(EventProviderError) as hidden_subscription:
+        call(
+            provider.sync(
+                {
+                    "clientId": client_id,
+                    "subscriptionId": subscription["subscriptionId"],
+                },
+                principal_id="different-principal",
+                scope_id="all",
+            )
+        )
+    assert (hidden_subscription.value.status, hidden_subscription.value.code) == (
+        404,
+        "NOT_FOUND",
+    )
+
+    with pytest.raises(EventProviderError) as principal_cursor:
+        call(
+            provider.create_subscription(
+                {
+                    "clientId": client_id,
+                    "registrations": [
+                        registration(
+                            "principal",
+                            source,
+                            start={
+                                "mode": "resume",
+                                "cursor": delivery["cursor"],
+                            },
+                        )
+                    ],
+                },
+                principal_id="different-principal",
+                scope_id="all",
+            )
+        )
+    assert (principal_cursor.value.status, principal_cursor.value.code) == (
+        409,
+        "CURSOR_SCOPE_MISMATCH",
+    )
+
 
 def test_delivery_lease_conflict_is_explicit(provider):
     client_id = f"lease-{uuid.uuid4()}"
