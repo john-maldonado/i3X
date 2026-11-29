@@ -15,6 +15,10 @@ This is a FastAPI-based HTTP server that implements the RFC 001 compliant i3X (I
     - `mock_updater.py`: Background thread for generating random value updates
   - `mqtt/`: MQTT data source implementation with real-time updates, subscribes to one or more topics on a single broker
     - `mqtt_data_source.py`: Holds the paho client, topic cache, and all the interface handlers
+- **event_sources/**: Separate, optional Industrial Events provider boundary
+  - `event_interface.py`: Backend-neutral catalog, event, query, and subscription interface
+  - `postgres/`: PostgreSQL lifecycle provider, migration, and disposable Compose environment
+  - See `event_sources/README.md` for extension status and development setup
 - **routers/**: API endpoint implementations organized by functionality (use dependency injection for data access)
   - `namespaces.py`: Namespace operations (RFC 4.1.1)
   - `typeDefinitions.py`: Type and relationship type definitions (RFC 4.1.2-4.1.5)

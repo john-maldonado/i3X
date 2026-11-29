@@ -1,0 +1,28 @@
+name: i3x-industrial-events
+
+services:
+  postgres:
+    image: postgres:16.16
+    environment:
+      POSTGRES_DB: i3x_events
+      POSTGRES_USER: i3x_events
+      POSTGRES_HOST_AUTH_METHOD: trust
+    command:
+      - postgres
+      - -c
+      - fsync=on
+      - -c
+      - synchronous_commit=on
+    ports:
+      - "127.0.0.1:${I3X_EVENTS_POSTGRES_PORT:-55432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U i3x_events -d i3x_events"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    volumes:
+      - event-data:/var/lib/postgresql/data
+      - ./sql:/docker-entrypoint-initdb.d:ro
+
+volumes:
+  event-data:

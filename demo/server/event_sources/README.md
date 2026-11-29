@@ -10,6 +10,20 @@
 - Subscription store: owned containers, independent registrations, immutable canonical filters, original starts, issued positions and cumulative acknowledgments. For this backend both stores share one PostgreSQL transaction manager. Future backends must explicitly define how they coordinate durable publication, catalog, and consumption metadata; do not pretend arbitrary stores support cross-store atomicity.
 - Authorization adapter: stable principal and scope identity, independently authorized operations, row-level filtering, versioned effective scope for resume. Test mode requires explicit local fixture auth; production requires TLS/auth integrated with host. Do not advertise production compliance for dev mode.
 
+### Phase 1 provider boundary
+
+`I3XEventProvider` is independent of `I3XDataSource`. The FastAPI lifespan creates
+and starts it only when `events.enabled` is true, and closes it during shutdown.
+The PostgreSQL provider reads its connection string indirectly from the environment
+variable named by `events.provider.config.dsn_env`; connection strings and secrets
+must not be committed to configuration. Provider database work is dispatched off the
+application event loop so the same implementation works on Windows and Linux.
+
+The provider exposes an internal `baseline` readiness flag. `/info` omits
+`capabilities.events` until every mandatory v0.4 baseline operation is implemented
+and verified. Optional flags are then emitted individually. Phase 1 therefore starts
+and health-checks PostgreSQL but deliberately advertises no event capability.
+
 ## 2. Commit-ordered stream positions — critical invariant
 
 A sequence or identity column is not a safe consumption watermark by itself. Writer A can allocate 101, writer B allocate 102 and commit first; a reader acknowledging 102 can permanently skip 101. Use one `stream_head` row as a transactional publication gate for the first implementation. Every append (including imported events) goes through it.
@@ -75,4 +89,37 @@ Fixture data: use conformance kit fixture types and randomized event IDs, test o
 
 ## 8. Local semantic checks
 
-`python -m pytest -q tests` runs the small in-memory position/checkpoint model. It illustrates design invariants only; it cannot establish PostgreSQL concurrency, durability, API behavior or conformance. The companion RFC and OpenAPI are unchanged v0.4 snapshots. The separate existing conformance kit remains the HTTP test baseline.
+From `demo/server`, `python -m pytest -q event_sources/tests` runs the small
+in-memory position/checkpoint model and provider unit tests. It illustrates design
+invariants only unless the PostgreSQL integration environment below is enabled. The
+companion RFC and OpenAPI are unchanged v0.4 snapshots. The separate existing
+conformance kit remains the HTTP test baseline.
+
+## 9. Disposable PostgreSQL development environment
+
+The Compose environment pins PostgreSQL 16.16, applies `sql/001_initial.sql` when
+its named volume is first created, enables `fsync` and `synchronous_commit`, and
+publishes PostgreSQL only on loopback port 55432 by default.
+
+```powershell
+docker compose -f demo/server/event_sources/postgres/compose.yaml up -d --wait
+$env:I3X_EVENTS_TEST_DATABASE_URL = "postgresql://i3x_events@127.0.0.1:55432/i3x_events"
+cd demo/server
+..\..\.venv\Scripts\python.exe -m pytest -q event_sources/tests
+```
+
+For application startup, set the same URL in `I3X_EVENTS_DATABASE_URL`, copy
+`config-example.json` to the ignored `config.json`, and set `events.enabled` to
+`true`. `I3X_CONFIG_PATH` may instead point to a deployment-specific JSON file.
+
+The Compose service uses PostgreSQL `trust` authentication only for this disposable
+developer database and binds the host port to `127.0.0.1`. It is not a production
+authentication design. Stop the service while retaining data with:
+
+```powershell
+docker compose -f demo/server/event_sources/postgres/compose.yaml down
+```
+
+To recreate the disposable database from migration 001, add `--volumes`; this
+permanently deletes the Compose event database volume and must never be used on a
+non-disposable deployment.
