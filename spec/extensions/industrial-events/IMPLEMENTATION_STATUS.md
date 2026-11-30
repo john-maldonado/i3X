@@ -54,7 +54,7 @@ The pre-implementation branch head was `95d9ef1`.
 - [x] Add wire/domain models without changing the v0.4 contract.
 - [x] Add a fixture/config catalog loader; type administration remains outside the
   normative HTTP API.
-- [ ] Replace legacy semantic version validation with positive monotonic integer revisions (section 2.2); revalidate JSON Schema 2020-12, immutable effective schemas,
+- [x] Enforce positive monotonic integer revisions (section 2.2), JSON Schema 2020-12, immutable effective schemas,
   single inheritance, base constraints, and cycle rejection.
 - [x] Materialize stable standalone, template, and inherited declaration identities.
 - [x] Implement event type and declaration discovery with explicit principal/scope
@@ -113,7 +113,7 @@ The pre-implementation branch head was `95d9ef1`.
 - [x] Provide a synthetic manufacturing fixture and reproducible end-to-end demo.
 - [x] Advertise the baseline events object and only the verified optional flags.
 
-## Latest validation
+## Pre-amendment validation
 
 Phase 4 validation on 2026-11-29:
 
@@ -161,10 +161,10 @@ preserve the guard; the request is never silently converted to ordinary live mod
 
 | Topic | Evidence | Proposed resolution / gate |
 |---|---|---|
-| Schema versions | Owner decision 2026-11-30: positive monotonic integers; compatibility independent of revision numbering. | RFC/OpenAPI/conformance starter amended; provider, catalog, persistence and demo migration/revalidation pending. |
+| Schema versions | Owner decision 2026-11-30: positive monotonic integers; compatibility independent of revision numbering. | Adopted throughout provider, PostgreSQL, SDK and Explorer. The integer identifies an exact revision. |
 | Version prefix in the demo | RFC/OpenAPI agree that paths are relative to `/v1`; the official demo currently exposes routes at its ASGI root and relies on deployment/base-path handling. | Add extension routes exactly alongside core routes and document the deployment prefix. Do not mount a second app or change existing core URLs in this branch. |
-| Principal and scope identity | Owner decision 2026-11-30: uniform authenticated access permitted; configured restrictions mandatory; ownership and cursor isolation mandatory either way. | Stable production authentication adapter and two-principal verification still required; restricted policy tests must cover mount omission and live revocation. Anonymous development is not production conformance. |
-| Historical completeness provenance | RFC §4 requires explicit coverage and known-gap failures. Migration 001 tracks a position prefix but not imported time-range provenance. | With trimming disabled, report open ranges as `availableOnly`; report bounded coverage `unknown` unless fixture/import provenance proves completeness. Add retention evidence before claiming `complete` generally. |
+| Principal and scope identity | Owner decision 2026-11-30: uniform authenticated access permitted; configured restrictions mandatory; ownership and cursor isolation mandatory either way. | Tested two principals, authenticated HTTPS, independent operation grants, mount filtering, revocation during SSE and unacknowledged redelivery. Production supplies its credential verifier. |
+| Historical completeness provenance | RFC §4 requires explicit coverage and known-gap failures. Receipts and migration 007 preserve evidence of matching losses after a prefix trim. | Proven gaps return 410 on initial and continued pages. Open ranges report availableOnly and bounded ranges without proof of completeness report unknown. |
 | Cursor-token cleanup | RFC allows cursor expiry but does not prescribe registry cleanup. Historical expiry is configurable; consumption cursors and issued ACK evidence currently remain durable. | Define an operational cleanup horizon that preserves resume and stale ACK guarantees before adding automatic deletion. |
 
 Other provisional items already called out by RFC §10—relationship names, separate
@@ -172,10 +172,55 @@ acknowledge endpoint, registration batch/error shape, atomic acknowledgment arra
 single delivery lease, catalog pagination, subscription-create idempotency, external
 references, cardinality, and CloudEvents mapping—remain unchanged pending approval.
 
-## Pending implementation after owner amendment (2026-11-30)
+## Approved amendment implementation and verification
 
-- [ ] Align event wire models, PostgreSQL schema and foreign keys, catalog loader, fixture data, provider filters and query parsing, SDK/explorer, and documentation with integer event revisions (1..2147483647). Preserve string capability version and core object versions.
-- [ ] Define a deterministic per-type legacy revision mapping before migration; rewrite all schema references, declarations, base types, occurrence envelopes and persisted filter/cursor state consistently. If continuity cannot be guaranteed, explicitly invalidate affected tokens; never silently resume a changed scope/filter. Do not modify accepted occurrence semantics or silently coerce invalid wire values.
-- [ ] Enforce immutable monotonic revision assignment (gaps permitted), exact pinned inheritance, historical resolution and no compatibility inference; test breaking and compatible revisions.
-- [ ] Implement/verify uniform and restricted authenticated policy behavior per RFC sections 2.1 and 7. Prove subscription ownership and cross-principal cursor isolation under both; prove inaccessible mount/reference omission and running delivery revocation under restricted policy.
-- [ ] Run amended contract, live, PostgreSQL, explorer and upstream core regression suites. Earlier pass counts apply to the previous draft and must not be treated as verification of this amendment.
+Specification commit `ad95c1b476dccc42e55800e50266a256b958b61a`. All results below
+were obtained after integration. Tests used isolated synthetic data and PostgreSQL 16.16.
+Server runtime `b306823`, Python SDK `68bca8e` and Explorer `f2f23a2` were tested together.
+
+- [x] Implement strict int32 event revisions across catalog, HTTP, SQL, SDK and Explorer.
+  Versions are per-type, monotonic on assignment and immutable. Trusted historical
+  imports may arrive out of order. The core object version and extension capability
+  version keep their 1.0 wire conventions.
+- [x] Migrate legacy labels with a persistent per-type mapping, including same-major
+  labels, exact base pins, receipt envelopes, declaration support, stored filters,
+  hashes and issued positions. Reconstructible consumption cursors remain usable.
+  Legacy page/snapshot tokens and unprovable consumption cursors explicitly expire.
+  A pin whose schema never existed requires re-registration and an explicit start.
+- [x] Derive inherited declarations from browseable instances and type ancestry
+  before publication. Keep historical identity across move, rename, restart and
+  multiple mounts. Include object type templates and the standalone catalog.
+- [x] Authenticate through a deployment adapter and enforce uniform or restricted
+  event policy. Test isolated owners, filtered mount and contextual references,
+  revocation of a running stream and scope changes on resume.
+- [x] Fix checkpoint ACK visibility, simultaneous stream/sync controls, typed JSON
+  duplicate detection, local schema references, SSE OpenAPI and known history gaps.
+
+| Check | Passed | Failed | Skipped |
+|---|---:|---:|---:|
+| Draft contract, examples and formal OpenAPI | 81 | 0 | 0 |
+| Live event conformance over HTTPS with two authenticated principals | 14 | 0 | 0 |
+| FastAPI and PostgreSQL, including migration, real restart and restricted-policy driver | 114 | 0 | 1 |
+| Python SDK including authenticated live test | 179 | 0 | 0 |
+| Explorer including authenticated live test | 784 | 0 | 0 |
+| Official core suite against unchanged upstream `9ffc352` | 54 | 0 | 4 |
+| Same core suite against fork with events disabled | 54 | 0 | 4 |
+| Same core suite against fork with events enabled | 55 | 0 | 3 |
+
+The single FastAPI skip is the existing in-process core SSE test. Real TCP tests
+exercised event SSE, checkpoint ACKs, replay, ownership and revocation. The three
+core comparisons each returned **1.0 Compatible** and two development advisories
+for anonymous HTTP. The authenticated test used TLS with a temporary trusted test
+certificate, checked that unauthenticated object reads return 401 and that
+`/info` remains public. The served OpenAPI passed validation with all 13
+extension operations and the SSE response media type. Explorer type checking and
+lint passed. The manufacturing walkthrough published three synthetic occurrences,
+received all three live and received all three again on a new replay registration.
+Operator-integrated identity providers are a deployment responsibility.
+
+See [migration, retention and rollback](../../../demo/server/event_sources/OPERATIONS.md)
+and [authentication configuration](../../../demo/server/event_sources/AUTHORIZATION.md).
+Before upgrading an existing installation, restore a backup to staging, export
+the revision map for producers/consumers, and coordinate client and server cutover.
+Migration 005 changes the event wire representation while both revisions advertise
+`0.4.0`. There are no new normative decisions requested from the owner.
