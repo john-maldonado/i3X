@@ -1,6 +1,6 @@
 # Industrial Events implementation status
 
-Updated: 2026-11-29
+Updated: 2026-11-30
 
 Target contract: unofficial v0.4.0
 
@@ -54,7 +54,7 @@ The pre-implementation branch head was `95d9ef1`.
 - [x] Add wire/domain models without changing the v0.4 contract.
 - [x] Add a fixture/config catalog loader; type administration remains outside the
   normative HTTP API.
-- [x] Validate semantic versions, JSON Schema 2020-12, immutable effective schemas,
+- [ ] Replace legacy semantic version validation with positive monotonic integer revisions (section 2.2); revalidate JSON Schema 2020-12, immutable effective schemas,
   single inheritance, base constraints, and cycle rejection.
 - [x] Materialize stable standalone, template, and inherited declaration identities.
 - [x] Implement event type and declaration discovery with explicit principal/scope
@@ -161,9 +161,9 @@ preserve the guard; the request is never silently converted to ordinary live mod
 
 | Topic | Evidence | Proposed resolution / gate |
 |---|---|---|
-| Semantic versions | RFC §2 relies on major versions for breaking changes; OpenAPI accepts any non-empty version string. | Enforce Semantic Versioning as catalog semantics only if the working group confirms it is normative rather than advisory. |
+| Schema versions | Owner decision 2026-11-30: positive monotonic integers; compatibility independent of revision numbering. | RFC/OpenAPI/conformance starter amended; provider, catalog, persistence and demo migration/revalidation pending. |
 | Version prefix in the demo | RFC/OpenAPI agree that paths are relative to `/v1`; the official demo currently exposes routes at its ASGI root and relies on deployment/base-path handling. | Add extension routes exactly alongside core routes and document the deployment prefix. Do not mount a second app or change existing core URLs in this branch. |
-| Principal and scope identity | RFC §7 requires independent authorization and scope-bound cursors; the demo has no production authentication adapter and accepts anonymous development requests. | The explicit development principal/scope exercises cursor binding, but a stable host authentication adapter is still required before production deployment. Production conformance cannot be claimed in anonymous mode. |
+| Principal and scope identity | Owner decision 2026-11-30: uniform authenticated access permitted; configured restrictions mandatory; ownership and cursor isolation mandatory either way. | Stable production authentication adapter and two-principal verification still required; restricted policy tests must cover mount omission and live revocation. Anonymous development is not production conformance. |
 | Historical completeness provenance | RFC §4 requires explicit coverage and known-gap failures. Migration 001 tracks a position prefix but not imported time-range provenance. | With trimming disabled, report open ranges as `availableOnly`; report bounded coverage `unknown` unless fixture/import provenance proves completeness. Add retention evidence before claiming `complete` generally. |
 | Cursor-token cleanup | RFC allows cursor expiry but does not prescribe registry cleanup. Historical expiry is configurable; consumption cursors and issued ACK evidence currently remain durable. | Define an operational cleanup horizon that preserves resume and stale ACK guarantees before adding automatic deletion. |
 
@@ -171,3 +171,11 @@ Other provisional items already called out by RFC §10—relationship names, sep
 acknowledge endpoint, registration batch/error shape, atomic acknowledgment arrays,
 single delivery lease, catalog pagination, subscription-create idempotency, external
 references, cardinality, and CloudEvents mapping—remain unchanged pending approval.
+
+## Pending implementation after owner amendment (2026-11-30)
+
+- [ ] Align event wire models, PostgreSQL schema and foreign keys, catalog loader, fixture data, provider filters and query parsing, SDK/explorer, and documentation with integer event revisions (1..2147483647). Preserve string capability version and core object versions.
+- [ ] Define a deterministic per-type legacy revision mapping before migration; rewrite all schema references, declarations, base types, occurrence envelopes and persisted filter/cursor state consistently. If continuity cannot be guaranteed, explicitly invalidate affected tokens; never silently resume a changed scope/filter. Do not modify accepted occurrence semantics or silently coerce invalid wire values.
+- [ ] Enforce immutable monotonic revision assignment (gaps permitted), exact pinned inheritance, historical resolution and no compatibility inference; test breaking and compatible revisions.
+- [ ] Implement/verify uniform and restricted authenticated policy behavior per RFC sections 2.1 and 7. Prove subscription ownership and cross-principal cursor isolation under both; prove inaccessible mount/reference omission and running delivery revocation under restricted policy.
+- [ ] Run amended contract, live, PostgreSQL, explorer and upstream core regression suites. Earlier pass counts apply to the previous draft and must not be treated as verification of this amendment.
