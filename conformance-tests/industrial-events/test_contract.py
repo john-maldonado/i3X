@@ -45,12 +45,12 @@ def test_operation_ids():
  ('RegistrationBatch',{'registrationId':'r','deliveries':[],'checkpointCursor':'c'},True),
  ('RegistrationBatch',{'registrationId':'r','deliveries':[]},False),
  ('RegistrationBatch',{'registrationId':'r','error':{'success':False,'responseDetail':{'title':'Gap','status':410,'detail':'Expired','code':'CURSOR_EXPIRED'}}},True),
- ('PublishEvent',{'eventId':'e','eventType':{'elementId':'BatchCompleted','version':'1.0.0'},'source':'test','occurredAt':'2026-11-29T12:00:00Z','payload':{}},True),
- ('PublishEvent',{'eventId':'e','eventType':{'elementId':'BatchCompleted','version':'1.0.0'},'source':'test','occurredAt':'2026-11-29T12:00:00Z','payload':[]},False),
- ('PublishEvent',{'eventId':'e','eventType':{'elementId':'BatchCompleted','version':'1.0.0'},'source':'test','occurredAt':'2026-11-29T12:00:00Z','payload':42},False),
- ('PublishEvent',{'eventId':'e','eventType':{'elementId':'BatchCompleted','version':'1.0.0'},'source':'test','occurredAt':'2026-11-29T12:00:00Z','payload':None},False),
- ('PublishEvent',{'eventId':'bad/id','eventType':{'elementId':'BatchCompleted','version':'1.0.0'},'source':'test','occurredAt':'2026-11-29T12:00:00Z','payload':{}},False),
- ('EventType',{'elementId':'e','namespaceUri':'urn:test','sourceTypeId':'e','displayName':'E','version':'1.0.0','schema':True},False),
+ ('PublishEvent',{'eventId':'e','eventType':{'elementId':'BatchCompleted','version':1},'source':'test','occurredAt':'2026-11-29T12:00:00Z','payload':{}},True),
+ ('PublishEvent',{'eventId':'e','eventType':{'elementId':'BatchCompleted','version':1},'source':'test','occurredAt':'2026-11-29T12:00:00Z','payload':[]},False),
+ ('PublishEvent',{'eventId':'e','eventType':{'elementId':'BatchCompleted','version':1},'source':'test','occurredAt':'2026-11-29T12:00:00Z','payload':42},False),
+ ('PublishEvent',{'eventId':'e','eventType':{'elementId':'BatchCompleted','version':1},'source':'test','occurredAt':'2026-11-29T12:00:00Z','payload':None},False),
+ ('PublishEvent',{'eventId':'bad/id','eventType':{'elementId':'BatchCompleted','version':1},'source':'test','occurredAt':'2026-11-29T12:00:00Z','payload':{}},False),
+ ('EventType',{'elementId':'e','namespaceUri':'urn:test','sourceTypeId':'e','displayName':'E','version':1,'schema':True},False),
  ('PublishEvent',{'eventId':'e','eventType':{'elementId':'BatchCompleted'},'source':'test','occurredAt':'2026-11-29T12:00:00Z','payload':{}},False),
 ])
 def test_examples(name,value,valid):
@@ -86,3 +86,32 @@ def test_mount_fixture_shapes():
     for declaration in fixture['declarations']:
         validator('EventDeclaration').validate(declaration)
     validator('Filter').validate({'declarationIds': ['conformance.mount.shared']})
+
+@pytest.mark.parametrize('version,valid', [
+    (1, True), (3, True), (2147483647, True), (0, False), (-1, False),
+    (2147483648, False), ('1', False), ('1.0.0', False), ('rev-A', False),
+    (True, False), (False, False), (1.5, False), (None, False),
+])
+def test_event_schema_version_contract(version, valid):
+    ref = {'elementId': 'BatchCompleted', 'version': version}
+    assert validator('SchemaVersion').is_valid(version) == valid
+    assert validator('TypeRef').is_valid(ref) == valid
+    assert validator('EventType').is_valid({
+        **ref, 'namespaceUri': 'urn:test', 'sourceTypeId': 'BatchCompleted',
+        'displayName': 'Batch Completed', 'schema': {}
+    }) == valid
+    assert validator('PublishEvent').is_valid({
+        'eventId': 'e', 'eventType': ref, 'source': 'test',
+        'occurredAt': '2026-11-29T12:00:00Z', 'payload': {}
+    }) == valid
+    assert validator('Filter').is_valid({'typeVersions': [ref]}) == valid
+    assert validator('EventDeclaration').is_valid({
+        'elementId': 'd', 'displayName': 'D', 'eventTypeId': 'BatchCompleted',
+        'supportedVersions': [version], 'status': 'active'
+    }) == valid
+
+def test_event_version_query_and_capability_contract():
+    params = DOC['paths']['/eventtypes']['get']['parameters']
+    version = next(p for p in params if p['name'] == 'version')
+    assert version['schema'] == {'$ref': '#/components/schemas/SchemaVersion'}
+    assert SCHEMAS['Capabilities']['properties']['version']['type'] == 'string'
