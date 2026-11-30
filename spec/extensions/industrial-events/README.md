@@ -12,4 +12,6 @@ when enabled. Event providers remain independent from the existing object data-s
 interfaces, and provider failure never silently switches to an empty or volatile
 store.
 
+Hierarchy mounting is defined in RFC section 2.1. Servers advertising declarations MUST support object-centric discovery through the existing `relatedElementId` selector; explorers SHOULD project those mounts beside the associated objects while preserving canonical declaration identity. This does not change core object composition or require historical occurrences in the tree.
+
 The draft remains subject to formal OpenAPI validation and live conformance testing. No production deployment is implied.

@@ -69,3 +69,20 @@ def test_examples(name,value,valid):
 ])
 def test_revision04_examples(name,value,valid):
     assert validator(name).is_valid(value)==valid
+
+
+def test_mount_discovery_contract():
+    op = DOC['paths']['/eventdeclarations']['get']
+    params = {p['name']: p for p in op['parameters']}
+    assert {'relatedElementId', 'templateForTypeElementId', 'declarationId', 'status'} <= params.keys()
+    assert 'directly' in params['relatedElementId']['description']
+    assert 'not effective' in params['templateForTypeElementId']['description']
+    assert 'object-centric' in SCHEMAS['Capabilities']['properties']['declarations']['description']
+
+
+def test_mount_fixture_shapes():
+    import json
+    fixture = json.loads(Path(__file__).with_name('fixtures.json').read_text())['hierarchyMounting']
+    for declaration in fixture['declarations']:
+        validator('EventDeclaration').validate(declaration)
+    validator('Filter').validate({'declarationIds': ['conformance.mount.shared']})

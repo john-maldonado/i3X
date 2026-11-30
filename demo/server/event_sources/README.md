@@ -1,5 +1,7 @@
 # i3X Events reference implementation — architecture and build handoff
 
+> Hierarchy mounting clarification: see [RFC section 2.1](../../../spec/extensions/industrial-events/i3x-events-rfc-v0.4.md#21-hierarchy-mounting-and-object-centric-discovery). A declaration-capable provider must support exact object-centric discovery, including effective inherited declarations, without a global catalog scan by the client. Keep declaration identity separate from tree paths and object composition.
+
 **Baseline:** unofficial RFC/OpenAPI v0.4.0. **Status:** catalog, publication,
 retrieval, stable historical query, reliable sync subscriptions, replay/resume, and
 SSE multiplexing are implemented in the official FastAPI demo server with PostgreSQL
