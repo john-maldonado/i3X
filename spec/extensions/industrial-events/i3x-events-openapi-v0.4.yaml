@@ -3,7 +3,9 @@ info:
   title: i3X Industrial Events Extension (Unofficial Draft)
   version: 0.4.0
   description: Additive extension to i3X 1.0. Existing GET /info advertises capabilities.events
-    conforming to Capabilities; core endpoints not duplicated.
+    conforming to Capabilities; core endpoints not duplicated. Production transport and
+    authentication follow core i3X 1.0. Uniform authenticated access is permitted;
+    configured narrower permissions, subscription ownership and cursor scope MUST be enforced.
 servers:
 - url: https://example.invalid/v1
 paths:
@@ -113,8 +115,7 @@ paths:
         in: query
         required: false
         schema:
-          type: string
-          minLength: 1
+          $ref: '#/components/schemas/SchemaVersion'
   /eventdeclarations:
     get:
       operationId: listEventDeclarations
@@ -124,8 +125,8 @@ paths:
         through relatedElementId and type-template lookup through templateForTypeElementId.
         Selectors combine with AND. Return each canonical declaration at most once.
         Mounts are contextual relationships, not object composition. Retired declarations
-        are included unless filtered; authorization applies to declarations and exposed
-        contextual associations. No authorized matches returns an empty result array.
+        are included unless filtered; configured restrictions apply to declarations and exposed
+        contextual associations, and inaccessible mounts MUST be omitted. No authorized matches returns an empty result array.
         See RFC section 2.1.
       responses:
         '200':
@@ -1279,6 +1280,12 @@ paths:
               $ref: '#/components/schemas/Acknowledge'
 components:
   schemas:
+    SchemaVersion:
+      type: integer
+      format: int32
+      minimum: 1
+      maximum: 2147483647
+      description: Immutable monotonically assigned event schema revision per event type ID; ordering does not imply compatibility.
     TypeRef:
       type: object
       properties:
@@ -1286,8 +1293,7 @@ components:
           type: string
           minLength: 1
         version:
-          type: string
-          minLength: 1
+          $ref: '#/components/schemas/SchemaVersion'
       required:
       - elementId
       - version
@@ -1308,8 +1314,7 @@ components:
           type: string
           minLength: 1
         version:
-          type: string
-          minLength: 1
+          $ref: '#/components/schemas/SchemaVersion'
         baseType:
           $ref: '#/components/schemas/TypeRef'
         abstract:
@@ -1340,8 +1345,7 @@ components:
         supportedVersions:
           type: array
           items:
-            type: string
-            minLength: 1
+            $ref: '#/components/schemas/SchemaVersion'
           description: Versions currently expected/accepted for new publication; does
             not restrict historical occurrences.
         status:
@@ -1547,7 +1551,7 @@ components:
             $ref: '#/components/schemas/Predicate'
       required: []
       additionalProperties: false
-      description: Omitting typeVersions accepts all versions including future ones.
+      description: Omitting typeVersions accepts all versions including potentially incompatible future ones.
         Related IDs match explicit occurrence references and declaration associations
         captured at acceptance; no inferred hierarchy expansion. Cursor identity uses
         normalized selector sets, predicate conjunction and defaults; omitted selectors
