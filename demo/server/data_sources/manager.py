@@ -60,6 +60,10 @@ class DataSourceManager(I3XDataSource):
         # If all failed, raise the last exception
         raise last_exception
 
+    def object_model_sources(self):
+        """Sources that own the object and type catalogs exposed by GET /objects and /objecttypes."""
+        return self._get_source_for_operation("get_instances"), self._get_source_for_operation("get_object_types")
+
     def start(
         self, update_callback: Optional[Callable[[Dict[str, Any]], None]] = None
     ) -> None:

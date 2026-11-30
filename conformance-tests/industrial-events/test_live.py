@@ -163,6 +163,26 @@ def mount_results(api, **selectors):
     return {row['elementId']: row for row in rows}
 
 
+def test_mounts_are_reachable_from_the_core_object_model(api):
+    api.need('declarations')
+    def core(path, **params):
+        response = api.session.get(BASE + path, params=params, timeout=10)
+        response.raise_for_status()
+        return response.json()['result']
+
+    assert MOUNT['objectTypeId'] in {t['elementId'] for t in core('/objecttypes')}
+    objects = {o['elementId']: o for o in core('/objects')}
+    cell = MP + 'cell'
+    assert cell in objects
+    for ordinal in ('mixer1', 'mixer2'):
+        mixer = objects[MP + ordinal]
+        assert mixer['typeElementId'] == MOUNT['objectTypeId']
+        assert mixer['parentId'] == cell
+        mounts = mount_results(api, relatedElementId=mixer['elementId'])
+        assert mounts[MP + ordinal + '-completed']['inheritedFrom'] == MP + 'template'
+        assert mounts[MP + 'shared'] == mount_results(api, declarationId=MP + 'shared')[MP + 'shared']
+
+
 def test_declaration_mount_discovery(api):
     api.need('declarations')
     catalog = mount_results(api)
