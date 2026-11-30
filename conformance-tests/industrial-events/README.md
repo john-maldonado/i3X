@@ -55,9 +55,10 @@ All six approved recommendations are now incorporated: client-assigned registrat
 
 ## Recorded local run
 
-On 2026-11-29, 64 contract checks passed, including formal OpenAPI 3.1
-validation. All 10 live scenarios passed against the enabled FastAPI/PostgreSQL demo
-provider. The demo-server suite separately covers concurrency, restart, atomic ACK,
-cursor mismatch, retention-gap, and SSE lifecycle behavior. The hierarchy-mount
-amendment adds two offline and two live tests; rerun to establish the amended
-baseline.
+On 2026-11-30, all 66 contract checks passed, including formal OpenAPI 3.1
+validation, and all 12 live scenarios passed against the enabled
+FastAPI/PostgreSQL demo provider. This amended baseline includes object-centric
+hierarchy discovery, multiple mounts, inherited declarations, and declaration-ID
+history and subscription coverage. The demo-server suite separately covers
+concurrency, restart, atomic ACK, cursor mismatch, retention-gap, and SSE lifecycle
+behavior.

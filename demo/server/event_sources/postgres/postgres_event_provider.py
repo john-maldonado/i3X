@@ -315,17 +315,25 @@ class PostgresEventProvider(I3XEventProvider):
                 parameters.append(filters[name])
         if filters.get("relatedElementId") is not None:
             related_element_id = filters["relatedElementId"]
-            # Effective inherited declarations are mounted at their instance even
-            # when a catalog omits the redundant DeclaredAt reference. Explicit
-            # associations remain independently discoverable, including multiple
-            # contexts for the same stable declaration identity.
+            # Effective inherited declarations are mounted at their instance.
+            # Explicit associations remain independently discoverable, including
+            # multiple contexts for the same stable declaration identity. Match
+            # only the extension's DeclaredAt relationship; other contextual
+            # references to the same object are not hierarchy mounts.
             clauses.append(
                 "(d.instance_element_id = %s OR d.references_json @> %s)"
             )
             parameters.extend(
                 [
                     related_element_id,
-                    Jsonb([{"targetElementId": related_element_id}]),
+                    Jsonb(
+                        [
+                            {
+                                "relationshipTypeElementId": "DeclaredAt",
+                                "targetElementId": related_element_id,
+                            }
+                        ]
+                    ),
                 ]
             )
         where = f" WHERE {' AND '.join(clauses)}" if clauses else ""

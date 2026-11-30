@@ -259,6 +259,15 @@ def load_event_catalog(path: Path) -> EventCatalog:
             )
         if template_for is not None and inherited_from is not None:
             raise _configuration_error(f"{context} cannot be a template and inherited instance")
+        if inherited_from is not None and not any(
+            reference["relationshipTypeElementId"] == "DeclaredAt"
+            and reference["targetElementId"] == instance_id
+            for reference in references
+        ):
+            raise _configuration_error(
+                f"{context} inherited declaration must include a DeclaredAt reference "
+                "to its instanceElementId"
+            )
 
         declaration = CatalogDeclaration(
             element_id=element_id,

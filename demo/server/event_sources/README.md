@@ -140,7 +140,7 @@ kit, and upstream core suite are release gates.
 - Application code enforces immutable records, schema validation, ancestry cycles,
   accepted versions, issuance semantics, and authorization. Add least-privilege
   roles and administrative routines before production deployment. Migrations 001,
-  002, and 003 have been exercised together against a fresh PostgreSQL 16.16 database.
+  002, 003, and 004 have been exercised together against a PostgreSQL 16.16 database.
 
 ## 8. Local semantic checks
 

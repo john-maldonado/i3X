@@ -95,6 +95,96 @@
           "targetElementId": "pump-101"
         }
       ]
+    },
+    {
+      "elementId": "conformance.mount.template",
+      "displayName": "Conformance Mixer Completion Template",
+      "eventTypeId": "conformance.BatchCompleted",
+      "supportedVersions": ["1.0.0", "2.0.0"],
+      "status": "active",
+      "templateForTypeElementId": "conformance.mount.MixerType",
+      "references": []
+    },
+    {
+      "elementId": "conformance.mount.mixer1-completed",
+      "displayName": "Conformance Mixer 1 Completed",
+      "eventTypeId": "conformance.BatchCompleted",
+      "supportedVersions": ["1.0.0", "2.0.0"],
+      "status": "active",
+      "inheritedFrom": "conformance.mount.template",
+      "instanceElementId": "conformance.mount.mixer1",
+      "references": [
+        {
+          "relationshipTypeElementId": "DeclaredAt",
+          "targetElementId": "conformance.mount.mixer1"
+        }
+      ]
+    },
+    {
+      "elementId": "conformance.mount.mixer2-completed",
+      "displayName": "Conformance Mixer 2 Completed",
+      "eventTypeId": "conformance.BatchCompleted",
+      "supportedVersions": ["1.0.0", "2.0.0"],
+      "status": "active",
+      "inheritedFrom": "conformance.mount.template",
+      "instanceElementId": "conformance.mount.mixer2",
+      "references": [
+        {
+          "relationshipTypeElementId": "DeclaredAt",
+          "targetElementId": "conformance.mount.mixer2"
+        }
+      ]
+    },
+    {
+      "elementId": "conformance.mount.shared",
+      "displayName": "Conformance Shared Batch Completed",
+      "eventTypeId": "conformance.BatchCompleted",
+      "supportedVersions": ["1.0.0", "2.0.0"],
+      "status": "active",
+      "references": [
+        {
+          "relationshipTypeElementId": "DeclaredAt",
+          "targetElementId": "conformance.mount.mixer1"
+        },
+        {
+          "relationshipTypeElementId": "DeclaredAt",
+          "targetElementId": "conformance.mount.mixer2"
+        }
+      ]
+    },
+    {
+      "elementId": "conformance.mount.cell-completed",
+      "displayName": "Conformance Cell Batch Completed",
+      "eventTypeId": "conformance.BatchCompleted",
+      "supportedVersions": ["1.0.0", "2.0.0"],
+      "status": "active",
+      "references": [
+        {
+          "relationshipTypeElementId": "DeclaredAt",
+          "targetElementId": "conformance.mount.cell"
+        }
+      ]
+    },
+    {
+      "elementId": "conformance.mount.standalone",
+      "displayName": "Conformance Standalone Batch Completed",
+      "eventTypeId": "conformance.BatchCompleted",
+      "supportedVersions": ["1.0.0", "2.0.0"],
+      "status": "active",
+      "references": []
+    },
+    {
+      "elementId": "conformance.mount.retired",
+      "displayName": "Conformance Retired Batch Completed",
+      "eventTypeId": "conformance.BatchCompleted",
+      "supportedVersions": ["1.0.0", "2.0.0"],
+      "status": "retired",
+      "references": [
+        {
+          "relationshipTypeElementId": "DeclaredAt",
+          "targetElementId": "conformance.mount.mixer1"
+        }
+      ]
     }
   ]
 }

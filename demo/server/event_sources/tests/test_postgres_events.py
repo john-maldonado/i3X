@@ -90,12 +90,22 @@ def test_catalog_discovery_and_inherited_declaration(provider):
     assert declarations[0]["inheritedFrom"] == "machine-alarm-template"
 
 
-def test_inherited_declaration_is_discoverable_from_instance_identity(provider):
+def test_object_discovery_ignores_non_mount_references(provider):
     with psycopg.connect(DATABASE_URL, autocommit=True) as connection:
         with connection.cursor() as cursor:
             cursor.execute(
-                "UPDATE i3x_events.declaration SET references_json = '[]'::jsonb "
-                "WHERE element_id = 'pump-101-machine-alarm'"
+                "UPDATE i3x_events.declaration SET references_json = %s "
+                "WHERE element_id = 'demo-batch-completed'",
+                (
+                    Jsonb(
+                        [
+                            {
+                                "relationshipTypeElementId": "CausedBy",
+                                "targetElementId": "pump-101",
+                            }
+                        ]
+                    ),
+                ),
             )
 
     declarations = call(
@@ -109,7 +119,12 @@ def test_inherited_declaration_is_discoverable_from_instance_identity(provider):
     assert [item["elementId"] for item in declarations] == [
         "pump-101-machine-alarm"
     ]
-    assert declarations[0]["instanceElementId"] == "pump-101"
+    assert declarations[0]["references"] == [
+        {
+            "relationshipTypeElementId": "DeclaredAt",
+            "targetElementId": "pump-101",
+        }
+    ]
 
 
 def test_durable_idempotent_publication_and_retrieval(provider):

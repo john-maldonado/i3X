@@ -48,6 +48,26 @@ def test_boolean_json_schema_is_rejected(tmp_path):
         load_event_catalog(path)
 
 
+def test_inherited_declaration_requires_matching_declared_at_mount(tmp_path):
+    document = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    effective = next(
+        declaration
+        for declaration in document["eventDeclarations"]
+        if declaration.get("inheritedFrom") is not None
+    )
+    effective["references"] = [
+        {
+            "relationshipTypeElementId": "CausedBy",
+            "targetElementId": effective["instanceElementId"],
+        }
+    ]
+    path = tmp_path / "catalog.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+
+    with pytest.raises(EventProviderConfigurationError, match="DeclaredAt"):
+        load_event_catalog(path)
+
+
 def test_inheritance_cycle_is_rejected(tmp_path):
     document = {
         "eventTypes": [
