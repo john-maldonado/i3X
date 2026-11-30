@@ -29,9 +29,9 @@ class API:
         if status!=200: assert data['responseDetail']['status']==status; return data
         return data['result']
     def post(self,path,body,status=200): return self.call('POST',path,body,status)
-    def event(self,version='1.0.0',weight=2400,occurred=None):
+    def event(self,version=1,weight=2400,occurred=None):
         p={'batchNumber':9,'actualWeightLb':weight}
-        if version=='2.0.0': p['disposition']='Accepted'
+        if version==2: p['disposition']='Accepted'
         return {'eventId':uuid.uuid4().hex,'eventType':{'elementId':TYPE,'version':version},'source':self.client,'occurredAt':occurred or now(),'payload':p}
     def publish(self,event): return self.post('/events',event)
     def filter(self,**kw): return {'sources':[self.client],'eventTypeIds':[TYPE],**kw}
@@ -68,7 +68,9 @@ def reg(f,start=None): return {'registrationId':uuid.uuid4().hex,'filter':f,'sta
 def ack(d): return {'registrationId':d['registrationId'],'cursor':d['cursor']}
 def test_catalog(api):
     types=api.call('GET','/eventtypes',params={'elementId':TYPE})
-    assert {'1.0.0','2.0.0'}<={t['version'] for t in types if t['elementId']==TYPE},'seed fixtures.json before testing'
+    assert {1,2}<={t['version'] for t in types if t['elementId']==TYPE},'seed fixtures.json before testing'
+    exact = api.call('GET','/eventtypes',params={'elementId':TYPE,'version':1})
+    assert exact and all(t['elementId']==TYPE and t['version']==1 for t in exact)
 def test_empty_lifecycle(api):
     k,rs=api.create(); assert rs==[]
     r=api.register(k,api.filter()); assert r['filter']==api.filter()
@@ -97,8 +99,8 @@ def test_live_no_coalescing_and_redelivery(api):
         assert not set(ids)&{d['event']['eventId'] for d in b.get('deliveries',[])}
 def test_independent_registrations_and_versions(api):
     api.need('publish'); k,rs=api.create(reg(api.filter())); allid=rs[0]['registrationId']
-    pinned=api.register(k,api.filter(typeVersions=[{'elementId':TYPE,'version':'1.0.0'}])); pid=pinned['registrationId']
-    e1,e2=api.event(),api.event('2.0.0'); api.publish(e1); api.publish(e2)
+    pinned=api.register(k,api.filter(typeVersions=[{'elementId':TYPE,'version':1}])); pid=pinned['registrationId']
+    e1,e2=api.event(),api.event(2); api.publish(e1); api.publish(e2)
     ds=api.wait(k,allid,[e1['eventId'],e2['eventId']]); pds=api.wait(k,pid,[e1['eventId']]); assert e2['eventId'] not in pds
     api.ack(k,[ack(pds[e1['eventId']])]); api.post('/eventsubscriptions/unregister',{**k,'registrationId':pid})
     assert set(ds)<=api.wait(k,allid,list(ds)).keys()
@@ -202,3 +204,33 @@ def test_mounted_declaration_consumption(api):
     page = api.query(filter=f)
     assert [e['eventId'] for e in page['events']] == [event['eventId']]
     api.ack(k, [ack(received[event['eventId']])])
+
+def test_authenticated_principal_isolation(api):
+    # Applicable to either authorization policy; configure distinct real principals.
+    token = os.getenv('I3X_TEST_TOKEN')
+    other_token = os.getenv('I3X_TEST_OTHER_TOKEN')
+    if not token or not other_token:
+        pytest.skip('two authenticated principals required; not a conformance pass')
+    assert token != other_token
+    k, _ = api.create(reg(api.filter()))
+    with requests.Session() as other:
+        other.headers.update({'Authorization': 'Bearer '+other_token, 'Accept': 'application/json'})
+        listed = other.post(BASE+'/eventsubscriptions/list', json={'clientId':api.client}, timeout=15)
+        assert listed.status_code in (200, 403, 404)
+        if listed.status_code == 200:
+            assert all(s['subscriptionId'] != k['subscriptionId'] for s in listed.json()['result'])
+        for path in ('/eventsubscriptions/sync', '/eventsubscriptions/delete'):
+            denied = other.post(BASE+path, json=k, timeout=15)
+            assert denied.status_code in (403, 404), (path, denied.status_code)
+        if api.caps['publish'] and api.caps['resume']:
+            k2, rs = api.create(reg(api.filter()))
+            event = api.event()
+            api.publish(event)
+            delivery = api.wait(k2, rs[0]['registrationId'], [event['eventId']])[event['eventId']]
+            api.ack(k2, [ack(delivery)])
+            body = {'clientId': 'other-'+uuid.uuid4().hex, 'registrations': [
+                reg(api.filter(), {'mode':'resume', 'cursor':delivery['cursor']})]}
+            denied = other.post(BASE+'/eventsubscriptions', json=body, timeout=15)
+            assert denied.status_code in (403, 404, 409), denied.text
+            if denied.status_code == 409:
+                assert denied.json()['responseDetail']['code'] == 'CURSOR_SCOPE_MISMATCH'
