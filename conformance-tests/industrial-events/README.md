@@ -29,16 +29,16 @@ Use a trusted TLS certificate (or configure the requests CA bundle). The test su
 
 | Area | Profile | Automated coverage | Additional test needed |
 |---|---|---|---|
-| Types | Core | Discover V1/V2; component validation | Inheritance, abstract types, immutable schema history |
+| Types | Core | Discover integer V1/V2; exact version query; component validation | Inheritance, abstract types, immutable schema history |
 | Queries | Core | Snapshot pagination with late event (requires publish) | Known vs unknown coverage, time boundaries, pagination invalidation, read-only fixture injection |
 | Subscriptions | Core | Create, list, register, unregister, delete; live activation; no coalescing; unacknowledged redelivery | Multi-partition progress, empty checkpoints, stale/fabricated/atomic acknowledgments |
-| Schema version | Core | V1-pinned vs all-version independent registration (requires publish) | Future version registration, schema retirement, quarantine workflow |
+| Schema version | Core | V1-pinned vs all-version independent registration (requires publish) | Monotonic assignment, immutable revisions, gaps, incompatible revisions, future version registration, schema retirement, quarantine workflow |
 | Publication | Optional | Duplicate acceptance, conflicting identity, schema rejection, retrieval | Crash/restart after durable acceptance, response-loss retry, retirement |
 | Replay/resume | Optional | Replay from recordedAt and resume after deletion | Replay-to-live under load, cursor scope mismatch, expiration and explicit earliest available fallback |
 | Payload filtering | Optional | History/subscription predicate parity | Missing fields, all operators and operand validation |
 | Declarations | Optional (mount lookup mandatory if advertised) | Mount discovery, templates, stable identity across mounts, status selection, history and subscription by declaration ID | Restart/schema-change identity, authorization, declaration/version mismatch, retirement mutation |
 | SSE | Optional | Wire schema only | Reconnect and redelivery, live register/unregister, ACK while streaming, gap frame, concurrent delivery conflict |
-| Authorization | Core | Not automated | Two-principal isolation, revocation during delivery, cross-scope cursor, redaction |
+| Authorization | Core | Two authenticated principals: subscription ownership and cross-principal resume (where advertised; opt-in) | Restricted deployments: inaccessible mount/reference omission, per-operation restrictions, revocation during running delivery |
 | Core compatibility | Core integration | Guide comparison only | Run upstream i3X 1.0 conformance suite on integrated server |
 
 ## Hierarchy mounting fixtures
@@ -62,3 +62,9 @@ hierarchy discovery, multiple mounts, inherited declarations, and declaration-ID
 history and subscription coverage. The demo-server suite separately covers
 concurrency, restart, atomic ACK, cursor mismatch, retention-gap, and SSE lifecycle
 behavior.
+
+## Authorization and integer revision amendment (2026-11-30)
+
+Both uniform and restricted authenticated deployments must prove ownership and cursor isolation. Set `I3X_TEST_TOKEN` and `I3X_TEST_OTHER_TOKEN` to credentials for two distinct authenticated principals with event access; the second principal must be able to create its own subscriptions, including resume if advertised. An anonymous run or a skipped two-principal test is not evidence of production security conformance. For read-only resume providers, seed an occurrence using a backend driver and exercise cross-principal resume separately. Under a restricted policy, use a backend-specific driver to hide one mount of a shared declaration and verify that neither the exact-object lookup nor its global/canonical representation exposes the inaccessible mount/reference. Revoke delivery access after registration and verify that subsequent sync/SSE delivery excludes newly inaccessible events, including previously issued but unacknowledged deliveries. Verify publication, retrieval, query and discovery restrictions independently. Test cursor scope changes separately from filter changes. The restricted-policy driver is not yet automated by this generic starter kit.
+
+Fixtures and wire examples now use integer revisions 1 and 2. Exercise monotonic assignment and immutability through the implementation's catalog administration mechanism, including gapped revisions, rejection of reassignment, pinned inherited base schemas and retrieval of earlier retained schema revisions after rollout. Test a breaking revision without requiring a new major version. Existing string-version stores must be migrated or recreated explicitly before running live tests. Prior recorded runs above predate this amendment; rerun the full suite.
