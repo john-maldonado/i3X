@@ -3,6 +3,7 @@
 from psycopg.types.json import Jsonb
 
 from ..catalog import EventCatalog
+from ..filtering import json_equal
 from ..event_interface import EventProviderConfigurationError
 
 
@@ -32,6 +33,14 @@ def reconcile_catalog(connection, catalog: EventCatalog) -> None:
                     "Industrial event stream_head singleton is missing"
                 )
 
+            # A catalog is an unordered import. Compare every new assignment
+            # with the previous committed high-water revision, not with siblings
+            # in this transaction (which are traversed in inheritance order).
+            cursor.execute(
+                "SELECT element_id, MAX(version) FROM i3x_events.event_type_version "
+                "GROUP BY element_id"
+            )
+            previous_maximum = dict(cursor.fetchall())
             for event_type in catalog.event_types:
                 cursor.execute(
                     "SELECT namespace_uri, source_type_id "
@@ -66,6 +75,14 @@ def reconcile_catalog(connection, catalog: EventCatalog) -> None:
                     event_type.effective_schema,
                 )
                 if existing_version is None:
+                    if (
+                        event_type.version <= previous_maximum.get(event_type.element_id, 0)
+                        and not event_type.historical_import
+                    ):
+                        raise EventProviderConfigurationError(
+                            f"New revision {event_type.element_id}@{event_type.version} "
+                            "must exceed the previous maximum"
+                        )
                     cursor.execute(
                         "INSERT INTO i3x_events.event_type_version "
                         "(element_id, version, display_name, abstract, base_element_id, "
@@ -80,7 +97,9 @@ def reconcile_catalog(connection, catalog: EventCatalog) -> None:
                             Jsonb(event_type.effective_schema),
                         ),
                     )
-                elif existing_version != version_state:
+                elif existing_version[:4] != version_state[:4] or not json_equal(
+                    existing_version[4], version_state[4]
+                ):
                     raise _changed(
                         "event type version",
                         f"{event_type.element_id}@{event_type.version}",

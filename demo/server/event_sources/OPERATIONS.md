@@ -30,12 +30,50 @@ code that requires them:
    evidence, and fair dispatch state.
 4. `004_declaration_discovery.sql` â€” indexed object-centric declaration lookup for
    explicit associations and inherited instance declarations.
+5. `005_integer_revisions.sql` — transactional per-type revision conversion.
+6. `006_manufacturing_hierarchy.sql` — targeted repair of the original pump fixture.
+7. `007_history_gap_evidence.sql` — acceptance-time evidence for retention gaps.
 
-Take a consistent database backup before migration. Migrations are additive and do
-not include destructive down scripts. Verify startup health, `/info`, a publish/get
-round trip, a historical query, and a create/sync/ack/delete subscription cycle after
-rollout. Roll application code back only after confirming that the older version
-safely ignores newer columns; do not remove migration state as an emergency rollback.
+Verify provider startup, `/info`, a publish/get round trip, a historical query,
+and a create/sync/ack/delete subscription cycle after rollout.
+
+See [authentication and authorization](AUTHORIZATION.md) for authenticated deployment configuration, event policy scopes, and streaming credential renewal.
+
+### Upgrade an existing SemVer catalog
+
+Apply 005 through 007 with event servers stopped, after verifying a restorable backup.
+Compose initializer scripts run only when creating a database. Apply each new SQL
+file in order with `psql -v ON_ERROR_STOP=1` on existing databases. Rehearse on
+a restored copy first. Restore the complete pre-upgrade backup to roll back.
+
+- `005_integer_revisions.sql` converts event schema, pinned base, declaration and
+  log columns, receipt envelopes and persisted registration filters in a transaction.
+  Inspect `SELECT * FROM i3x_events.legacy_revision_map ORDER BY element_id, revision`
+  and translate external fixture catalogs, clients and pending producer retries by
+  that mapping. Ranks start at one per type. Numeric major/minor/patch sort first,
+  with prereleases before releases and bytewise label order to break ties. Selector-only
+  labels follow assigned versions. Existing identifiers, payloads and ingestion positions
+  are preserved. Review selector-only labels where `previously_assigned=false`.
+  Their registrations enter the gap state and their cursors expire because no
+  prior schema can establish the intended revision. Re-register using explicitly
+  chosen integer pins and a replay boundary.
+- Registration filters are canonicalized with numeric pins. Issued tokens and ACK
+  positions survive when their old filter fingerprint can be reconstructed. All old
+  historical snapshots/pages and consumption tokens with unreconstructible filters
+  explicitly expire. Reissue a history query or start a new registration with an
+  explicit recorded-time replay and deduplicate by event ID.
+- `006_manufacturing_hierarchy.sql` corrects the shipped pump template association.
+  `007_history_gap_evidence.sql` captures acceptance-time object IDs on trim.
+  Roll the server, SDK and Explorer together after mapping external catalogs. The
+  capability version is still `"0.4.0"`; it cannot distinguish the two wire formats.
+- Before adding a new revision, check the per-type maximum. Reimporting an identical
+  revision is safe. An incompatible schema can be assigned a larger revision.
+  For an already assigned historical revision missing from this database, a trusted
+  operator may set `historicalImport: true` on that entry in the provisioning
+  catalog after verifying its authoritative schema and identity. Existing revisions
+  remain immutable even in import mode. This field is private to provisioning.
+  If a previously provisioned schema had broken local references, leave its stored
+  revision intact and provision the corrected schema as a new revision.
 
 ## Durability, backup, and restore
 
@@ -53,11 +91,13 @@ communicated as a recovery boundary.
 
 ## Retention and cursor cleanup
 
-The reference provider does not trim event history automatically. Retention is an
-infrastructure responsibility, but deleting rows without atomically advancing
-`trimmed_through` under the stream-head gate is unsafe. A future retention driver must
-also maintain time-basis coverage evidence, halt overtaken registrations, and return
-explicit 410 errors rather than silently skipping history.
+Retention scheduling belongs to infrastructure. Delete an event-log prefix and
+advance `trimmed_through` atomically under the stream-head lock. Row deletion
+captures the original related IDs on the durable receipt. Preserve receipts and
+this evidence to support both deduplication and bounded history queries. Queries
+check for matching, visible loss through their snapshot position on every page.
+For pre-upgrade trims, explicit references remain provable from receipts. Coverage
+without sufficient provenance is reported as unknown.
 
 Historical snapshot/page tokens expire according to `snapshot_ttl_seconds`.
 Consumption cursors and issued ACK evidence currently remain durable. Do not add token
@@ -84,6 +124,21 @@ cursors, event payloads containing sensitive data, or raw authorization context.
 
 ## Validation and synthetic demonstration
 
+Enabling the bundled manufacturing catalog with the mock data source adds
+Mixing Cell, Mixer 1 and Mixer 2 to the ordinary object tree. Open either
+mixer to inspect its inherited completion declaration and their shared batch
+declaration. Either mount uses the same shared ID for history and subscriptions.
+The pump alarm retains its original ID across upgrades; migration 006 corrects
+the old synthetic template's object type.
+
+The PostgreSQL provider materializes templates from the configured exploratory
+instance and type sources, including transitive `InheritsFrom` type links.
+Targeted discovery checks the current object and its ancestry. Global discovery
+also reconciles added or removed instances. Effective IDs depend on template
+and instance identities and survive moves, renames, schema revisions and
+restart. Removing an instance retires its former effective declaration and
+clears the mount while retaining historical occurrence context.
+
 With the disposable database running, execute the PostgreSQL test suite from
 `demo/server`:
 
@@ -91,6 +146,12 @@ With the disposable database running, execute the PostgreSQL test suite from
 $env:I3X_EVENTS_TEST_DATABASE_URL = "postgresql://i3x_events@127.0.0.1:55432/i3x_events"
 ..\..\.venv\Scripts\python.exe -m pytest -q event_sources/tests
 ```
+
+To include the migration tests, set `I3X_EVENTS_TEST_MIGRATION_ADMIN_URL` to an
+administrative connection on a disposable PostgreSQL cluster. Each test creates
+a fresh randomly named database and removes it on completion. Set
+`I3X_EVENTS_RUN_DOCKER_RESTART_TEST=1` only with `COMPOSE_PROJECT_NAME` and
+`I3X_EVENTS_POSTGRES_PORT` pointing at the matching disposable Compose cluster.
 
 Start the enabled demo server, then run the public-data manufacturing demonstration:
 

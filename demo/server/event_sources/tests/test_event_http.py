@@ -49,10 +49,15 @@ def test_catalog_publication_and_retrieval_http_contract():
             assert response.status_code == 200
             type_results = response.json()["result"]
             assert {item["version"] for item in type_results} == {
-                "1.0.0",
-                "2.0.0",
+                1,
+                2,
             }
             assert all("baseType" not in item for item in type_results)
+            pinned = client.get("/eventtypes", params={"elementId":"conformance.BatchCompleted","version":"2"})
+            assert [item["version"] for item in pinned.json()["result"]] == [2]
+            for invalid in ("1.5", "true", "1.0.0", "0", "2147483648"):
+                rejected = client.get("/eventtypes", params={"version": invalid})
+                assert rejected.status_code in (400, 422)
 
             declarations = client.get(
                 "/eventdeclarations", params={"relatedElementId": "pump-101"}
@@ -68,7 +73,7 @@ def test_catalog_publication_and_retrieval_http_contract():
                 "eventId": event_id,
                 "eventType": {
                     "elementId": "conformance.BatchCompleted",
-                    "version": "2.0.0",
+                    "version": 2,
                 },
                 "source": source,
                 "occurredAt": "2026-11-29T20:30:00Z",
@@ -223,7 +228,7 @@ def test_reliable_subscription_http_contract():
                 "eventId": f"urn:uuid:{uuid.uuid4()}",
                 "eventType": {
                     "elementId": "conformance.BatchCompleted",
-                    "version": "1.0.0",
+                    "version": 1,
                 },
                 "source": source,
                 "occurredAt": "2026-11-29T22:00:00Z",

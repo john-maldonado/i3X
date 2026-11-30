@@ -65,7 +65,7 @@ def test_durable_occurrence_and_unacknowledged_delivery_survive_database_restart
         "eventId": f"urn:uuid:{uuid.uuid4()}",
         "eventType": {
             "elementId": "conformance.BatchCompleted",
-            "version": "1.0.0",
+            "version": 1,
         },
         "source": source,
         "occurredAt": datetime.now(timezone.utc).isoformat(),

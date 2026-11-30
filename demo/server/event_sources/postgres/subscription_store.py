@@ -8,7 +8,8 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from ..event_interface import EventProviderError
-from ..filtering import canonicalize_filter, fingerprint, matches_filter
+from ..filtering import canonicalize_filter, fingerprint
+from ..security import EventScope, Scope, permissions, scope_key
 
 
 class PostgresSubscriptionStore:
@@ -17,8 +18,8 @@ class PostgresSubscriptionStore:
         self._stream_id = stream_id
         self._scan_limit = scan_limit
 
-    def _scope_fingerprint(self, principal_id: str, scope_id: str) -> str:
-        return fingerprint(["event-scope", self._stream_id, principal_id, scope_id])
+    def _scope_fingerprint(self, principal_id: str, scope_id: Scope) -> str:
+        return fingerprint(["event-scope", self._stream_id, principal_id, scope_key(scope_id)])
 
     @staticmethod
     def _canonical_instant(value: Any) -> str:
@@ -193,7 +194,7 @@ class PostgresSubscriptionStore:
         subscription_id: str,
         spec: Mapping[str, Any],
         principal_id: str,
-        scope_id: str,
+        scope_id: Scope,
         allow_retry: bool,
     ) -> dict[str, Any]:
         registration_id = spec["registrationId"]
@@ -206,7 +207,7 @@ class PostgresSubscriptionStore:
         cursor.execute(
             "SELECT registration_id, wire_filter, start_cursor, acknowledged_cursor, "
             "history_gap_accepted, canonical_filter, filter_fingerprint, "
-            "original_start, status FROM i3x_events.registration "
+            "original_start, status, scope_fingerprint FROM i3x_events.registration "
             "WHERE subscription_id::text = %s AND registration_id = %s FOR UPDATE",
             (subscription_id, registration_id),
         )
@@ -218,6 +219,8 @@ class PostgresSubscriptionStore:
                     "REGISTRATION_RETIRED",
                     "Registration identifiers cannot be reused",
                 )
+            if existing[9] != scope_fingerprint:
+                raise EventProviderError(409, "CURSOR_SCOPE_MISMATCH", "Registration authorization has changed")
             if (
                 allow_retry
                 and existing[6] == filter_fingerprint
@@ -346,7 +349,7 @@ class PostgresSubscriptionStore:
         }
 
     def create_subscription(
-        self, request: Mapping[str, Any], principal_id: str, scope_id: str
+        self, request: Mapping[str, Any], principal_id: str, scope_id: Scope
     ) -> Mapping[str, Any]:
         registrations = request.get("registrations", [])
         registration_ids = [item["registrationId"] for item in registrations]
@@ -393,7 +396,7 @@ class PostgresSubscriptionStore:
         return result
 
     def list_subscriptions(
-        self, client_id: str, principal_id: str, scope_id: str
+        self, client_id: str, principal_id: str, scope_id: Scope
     ) -> list[Mapping[str, Any]]:
         del scope_id
         with self._pool.connection() as connection:
@@ -412,7 +415,7 @@ class PostgresSubscriptionStore:
                 ]
 
     def register(
-        self, request: Mapping[str, Any], principal_id: str, scope_id: str
+        self, request: Mapping[str, Any], principal_id: str, scope_id: Scope
     ) -> Mapping[str, Any]:
         with self._pool.connection() as connection:
             with connection.transaction():
@@ -434,7 +437,7 @@ class PostgresSubscriptionStore:
                     )
 
     def unregister(
-        self, request: Mapping[str, Any], principal_id: str, scope_id: str
+        self, request: Mapping[str, Any], principal_id: str, scope_id: Scope
     ) -> None:
         del scope_id
         with self._pool.connection() as connection:
@@ -464,7 +467,7 @@ class PostgresSubscriptionStore:
                     )
 
     def delete_subscription(
-        self, request: Mapping[str, Any], principal_id: str, scope_id: str
+        self, request: Mapping[str, Any], principal_id: str, scope_id: Scope
     ) -> None:
         del scope_id
         with self._pool.connection() as connection:
@@ -574,7 +577,7 @@ class PostgresSubscriptionStore:
             )
 
     def acknowledge(
-        self, request: Mapping[str, Any], principal_id: str, scope_id: str
+        self, request: Mapping[str, Any], principal_id: str, scope_id: Scope
     ) -> None:
         with self._pool.connection() as connection:
             with connection.transaction():
@@ -599,7 +602,7 @@ class PostgresSubscriptionStore:
                     )
 
     @staticmethod
-    def _load_ancestry(cursor) -> dict[tuple[str, str], set[str]]:
+    def _load_ancestry(cursor) -> dict[tuple[str, int], set[str]]:
         cursor.execute(
             "SELECT element_id, version, base_element_id, base_version "
             "FROM i3x_events.event_type_version"
@@ -608,7 +611,7 @@ class PostgresSubscriptionStore:
             (row[0], row[1]): (row[2], row[3]) if row[2] is not None else None
             for row in cursor.fetchall()
         }
-        result: dict[tuple[str, str], set[str]] = {}
+        result: dict[tuple[str, int], set[str]] = {}
 
         def ancestors(key, trail):
             if key in result:
@@ -702,8 +705,9 @@ class PostgresSubscriptionStore:
         high_water: int,
         trimmed_through: int,
         delivery_limit: int,
-        ancestry: Mapping[tuple[str, str], set[str]],
+        ancestry: Mapping[tuple[str, int], set[str]],
         current_scope_fingerprint: str,
+        policy: EventScope,
         transient: Optional[Mapping[str, Any]] = None,
     ) -> Mapping[str, Any]:
         (
@@ -789,7 +793,7 @@ class PostgresSubscriptionStore:
                 continue
             if checkpoint_future is not None:
                 checkpoint_future = None
-            if matches_filter(
+            if policy.matching(
                 self._filter_event(event_row),
                 canonical_filter,
                 ancestry.get((event_row[2], event_row[3]), set()),
@@ -803,10 +807,12 @@ class PostgresSubscriptionStore:
                     position=int(event_row[0]),
                     future_recorded_from=checkpoint_future,
                 )
+                event = self._public_event(event_row)
+                event["references"] = policy.references(event["references"])
                 deliveries.append(
                     {
                         "cursor": delivery_cursor,
-                        "event": self._public_event(event_row),
+                        "event": event,
                         "registrationId": registration_id,
                     }
                 )
@@ -839,7 +845,7 @@ class PostgresSubscriptionStore:
         self,
         request: Mapping[str, Any],
         principal_id: str,
-        scope_id: str,
+        scope_id: Scope,
         *,
         acquire_delivery_lock: bool,
         transient_positions: Optional[Mapping[str, Mapping[str, Any]]] = None,
@@ -918,6 +924,7 @@ class PostgresSubscriptionStore:
                             trimmed_through=int(trimmed_through),
                             delivery_limit=allocation,
                             ancestry=ancestry,
+                            policy=permissions(scope_id),
                             current_scope_fingerprint=self._scope_fingerprint(
                                 principal_id, scope_id
                             ),
@@ -932,7 +939,7 @@ class PostgresSubscriptionStore:
                     return {"registrations": batches}, progress
 
     def sync(
-        self, request: Mapping[str, Any], principal_id: str, scope_id: str
+        self, request: Mapping[str, Any], principal_id: str, scope_id: Scope
     ) -> Mapping[str, Any]:
         result, _ = self._dispatch(
             request,
@@ -983,7 +990,7 @@ class PostgresSubscriptionStore:
         self,
         request: Mapping[str, Any],
         principal_id: str,
-        scope_id: str,
+        scope_id: Scope,
         transient_positions: Mapping[str, Mapping[str, Any]],
     ) -> tuple[Mapping[str, Any], dict[str, Mapping[str, Any]]]:
         return self._dispatch(

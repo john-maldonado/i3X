@@ -38,9 +38,9 @@ def provider():
     call(value.stop())
 
 
-def event(source, weight=2400, version="1.0.0"):
+def event(source, weight=2400, version=1):
     payload = {"batchNumber": 9, "actualWeightLb": weight}
-    if version == "2.0.0":
+    if version == 2:
         payload["disposition"] = "Accepted"
     return {
         "eventId": f"urn:uuid:{uuid.uuid4()}",

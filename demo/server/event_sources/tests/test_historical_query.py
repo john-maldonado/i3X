@@ -41,7 +41,7 @@ def batch_event(source, occurred_at, weight=2400, **extra):
         "eventId": f"urn:uuid:{uuid.uuid4()}",
         "eventType": {
             "elementId": "conformance.BatchCompleted",
-            "version": "1.0.0",
+            "version": 1,
         },
         "source": source,
         "occurredAt": occurred_at,
@@ -125,7 +125,7 @@ def test_query_filters_predicates_context_versions_and_derived_types(provider):
                 "typeVersions": [
                     {
                         "elementId": "conformance.BatchCompleted",
-                        "version": "1.0.0",
+                        "version": 1,
                     }
                 ],
                 "sources": [source],
@@ -144,7 +144,7 @@ def test_query_filters_predicates_context_versions_and_derived_types(provider):
 
     alarm = {
         "eventId": f"urn:uuid:{uuid.uuid4()}",
-        "eventType": {"elementId": "demo.MachineAlarm", "version": "1.0.0"},
+        "eventType": {"elementId": "demo.MachineAlarm", "version": 1},
         "source": source,
         "occurredAt": occurred_at,
         "declarationId": "pump-101-machine-alarm",

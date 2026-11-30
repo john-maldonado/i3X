@@ -10,7 +10,7 @@ from event_sources.filtering import (
 
 EVENT = {
     "namespaceUri": "urn:test",
-    "eventType": {"elementId": "Derived", "version": "2.0.0"},
+    "eventType": {"elementId": "Derived", "version": 2},
     "declarationId": "declaration-1",
     "relatedElementIds": ["machine-1"],
     "source": "scada",
@@ -65,7 +65,7 @@ def test_derived_matching_applies_only_to_event_type_ids():
     assert matches_filter(EVENT, derived, ancestor_type_ids=["Base"])
     exact_version = canonicalize_filter(
         {
-            "typeVersions": [{"elementId": "Base", "version": "1.0.0"}],
+            "typeVersions": [{"elementId": "Base", "version": 1}],
             "includeDerivedTypes": True,
         }
     )

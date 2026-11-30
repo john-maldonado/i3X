@@ -23,7 +23,7 @@ from ..event_interface import (
     EventProviderError,
     I3XEventProvider,
 )
-from ..filtering import canonicalize_filter, fingerprint, matches_filter
+from ..filtering import canonicalize_filter, fingerprint, json_equal, matches_filter
 from ..models import (
     EventAcknowledgeModel,
     EventRegisterModel,
@@ -37,12 +37,16 @@ from ..models import (
     event_request_dict,
     event_wire_dict,
 )
+from .history_gaps import check_bounded_history
 from .catalog_store import reconcile_catalog
+from .hierarchy import DeclarationHierarchy
 from .subscription_store import PostgresSubscriptionStore
+from ..security import Scope, permissions, scope_key
 
 
 class PostgresEventProvider(I3XEventProvider):
     provider_name = "postgres"
+    supports_event_policy = True
 
     def __init__(self, config: Mapping[str, Any]):
         self._dsn_env = str(config.get("dsn_env", "I3X_EVENTS_DATABASE_URL"))
@@ -75,6 +79,8 @@ class PostgresEventProvider(I3XEventProvider):
             raise ValueError("stream_poll_seconds must be positive")
 
         self._pool: Optional[ConnectionPool] = None
+        self._object_model = None
+        self._hierarchy = None
         self._stream_id: Optional[str] = None
         self._subscriptions: Optional[PostgresSubscriptionStore] = None
 
@@ -89,6 +95,9 @@ class PostgresEventProvider(I3XEventProvider):
             resume=True,
             stream=True,
         )
+
+    def bind_object_model(self, instance_source, type_source) -> None:
+        self._object_model = instance_source, type_source
 
     async def start(self) -> None:
         await asyncio.to_thread(self._start_sync)
@@ -121,6 +130,11 @@ class PostgresEventProvider(I3XEventProvider):
                         raise EventProviderConfigurationError(
                             "Industrial event database migration 001_initial.sql has not been applied"
                         )
+                    cursor.execute("SELECT to_regclass('i3x_events.legacy_revision_map')")
+                    if cursor.fetchone()[0] is None:
+                        raise EventProviderConfigurationError(
+                            "Apply migration 005_integer_revisions.sql before enabling events"
+                        )
                     cursor.execute("SELECT to_regclass('i3x_events.cursor_token')::text")
                     token_relation = cursor.fetchone()
                     if token_relation is None or token_relation[0] is None:
@@ -148,6 +162,11 @@ class PostgresEventProvider(I3XEventProvider):
                             "Industrial event database migration "
                             "004_declaration_discovery.sql has not been applied"
                         )
+                    cursor.execute("SELECT to_regprocedure('i3x_events.remember_trimmed_context()')")
+                    if cursor.fetchone()[0] is None:
+                        raise EventProviderConfigurationError(
+                            "Apply migration 007_history_gap_evidence.sql before enabling events"
+                        )
                     cursor.execute(
                         "SELECT stream_id::text FROM i3x_events.stream_head WHERE singleton = true"
                     )
@@ -157,7 +176,11 @@ class PostgresEventProvider(I3XEventProvider):
                             "Industrial event stream_head singleton is missing"
                         )
                 if catalog is not None:
-                    reconcile_catalog(connection, catalog)
+                    if self._object_model is None:
+                        reconcile_catalog(connection, catalog)
+                    else:
+                        self._hierarchy = DeclarationHierarchy(catalog, *self._object_model)
+                        self._hierarchy.refresh(connection)
             self._pool = pool
             self._stream_id = stream[0]
             self._subscriptions = PostgresSubscriptionStore(
@@ -173,6 +196,7 @@ class PostgresEventProvider(I3XEventProvider):
     def _stop_sync(self) -> None:
         pool, self._pool = self._pool, None
         self._stream_id = None
+        self._hierarchy = None
         self._subscriptions = None
         if pool is not None:
             pool.close()
@@ -230,23 +254,21 @@ class PostgresEventProvider(I3XEventProvider):
         *,
         namespace_uri: Optional[str] = None,
         element_id: Optional[str] = None,
-        version: Optional[str] = None,
+        version: Optional[int] = None,
         principal_id: str,
-        scope_id: str,
+        scope_id: Scope,
     ) -> list[Mapping[str, Any]]:
-        del principal_id, scope_id
+        policy = permissions(scope_id)
         return await asyncio.to_thread(
-            self._list_event_types_sync,
-            namespace_uri,
-            element_id,
-            version,
+            self._list_event_types_sync, namespace_uri, element_id, version, policy.event_types
         )
 
     def _list_event_types_sync(
         self,
         namespace_uri: Optional[str],
         element_id: Optional[str],
-        version: Optional[str],
+        version: Optional[int],
+        visible_types: Optional[frozenset[str]],
     ) -> list[Mapping[str, Any]]:
         clauses = []
         parameters = []
@@ -272,8 +294,13 @@ class PostgresEventProvider(I3XEventProvider):
             with connection.cursor() as cursor:
                 cursor.execute(sql, parameters)
                 rows = cursor.fetchall()
+                ancestry = self._load_ancestry(cursor) if visible_types is not None else {}
         result = []
         for row in rows:
+            if visible_types is not None and (
+                row[0] not in visible_types or not ancestry[(row[0], row[4])].issubset(visible_types)
+            ):
+                continue
             item = {
                 "elementId": row[0],
                 "namespaceUri": row[1],
@@ -293,10 +320,14 @@ class PostgresEventProvider(I3XEventProvider):
         *,
         filters: Mapping[str, Any],
         principal_id: str,
-        scope_id: str,
+        scope_id: Scope,
     ) -> list[Mapping[str, Any]]:
-        del principal_id, scope_id
-        return await asyncio.to_thread(self._list_event_declarations_sync, dict(filters))
+        policy = permissions(scope_id)
+        for key, identifiers in (("relatedElementId", policy.objects), ("templateForTypeElementId", policy.object_types)):
+            if filters.get(key) is not None and not policy.allows(identifiers, filters[key]):
+                return []
+        values = await asyncio.to_thread(self._list_event_declarations_sync, dict(filters))
+        return [visible for item in values if (visible := policy.declaration(item)) is not None]
 
     def _list_event_declarations_sync(
         self, filters: Mapping[str, Any]
@@ -321,11 +352,10 @@ class PostgresEventProvider(I3XEventProvider):
             # only the extension's DeclaredAt relationship; other contextual
             # references to the same object are not hierarchy mounts.
             clauses.append(
-                "(d.instance_element_id = %s OR d.references_json @> %s)"
+                "d.template_for_type_element_id IS NULL AND d.references_json @> %s"
             )
             parameters.extend(
                 [
-                    related_element_id,
                     Jsonb(
                         [
                             {
@@ -345,6 +375,8 @@ class PostgresEventProvider(I3XEventProvider):
             + " ORDER BY d.element_id"
         )
         with self._require_pool().connection() as connection:
+            if self._hierarchy:
+                self._hierarchy.refresh(connection, filters.get("relatedElementId"), filters.get("declarationId"))
             with connection.cursor() as cursor:
                 cursor.execute(sql, parameters)
                 rows = cursor.fetchall()
@@ -373,7 +405,7 @@ class PostgresEventProvider(I3XEventProvider):
         return result
 
     async def publish_event(
-        self, event: Mapping[str, Any], *, principal_id: str, scope_id: str
+        self, event: Mapping[str, Any], *, principal_id: str, scope_id: Scope
     ) -> Mapping[str, Any]:
         return await asyncio.to_thread(
             self._publish_event_sync,
@@ -383,11 +415,9 @@ class PostgresEventProvider(I3XEventProvider):
         )
 
     def _publish_event_sync(
-        self, event: dict[str, Any], principal_id: str, scope_id: str
+        self, event: dict[str, Any], principal_id: str, scope_id: Scope
     ) -> Mapping[str, Any]:
-        # Authorization adapters will use these stable identities before the
-        # baseline extension is advertised. Keep them explicit at the boundary.
-        del principal_id, scope_id
+        policy = permissions(scope_id)
         try:
             event = event_request_dict(PublishEventModel.model_validate(event))
         except ValidationError as error:
@@ -402,8 +432,12 @@ class PostgresEventProvider(I3XEventProvider):
         event_type = event["eventType"]
         references = event.get("references", [])
         declaration_id = event.get("declarationId")
+        if not policy.allows_event(event) or len(policy.references(references)) != len(references):
+            raise EventProviderError(403, "FORBIDDEN", "Publication is unavailable for this event")
 
         with pool.connection() as connection:
+            if declaration_id and self._hierarchy:
+                self._hierarchy.refresh(connection, declaration_id=declaration_id)
             with connection.transaction():
                 with connection.cursor() as cursor:
                     cursor.execute("SET LOCAL synchronous_commit = on")
@@ -426,7 +460,9 @@ class PostgresEventProvider(I3XEventProvider):
                     )
                     receipt = cursor.fetchone()
                     if receipt is not None:
-                        if receipt[1] == event:
+                        if not policy.allows_event(receipt[1]):
+                            raise EventProviderError(403, "FORBIDDEN", "Publication is unavailable for this event")
+                        if json_equal(receipt[1], event):
                             return {
                                 "eventId": event_id,
                                 "recordedAt": receipt[0],
@@ -540,16 +576,16 @@ class PostgresEventProvider(I3XEventProvider):
             }
 
     async def get_event(
-        self, event_id: str, *, principal_id: str, scope_id: str
+        self, event_id: str, *, principal_id: str, scope_id: Scope
     ) -> Optional[Mapping[str, Any]]:
         return await asyncio.to_thread(
             self._get_event_sync, event_id, principal_id, scope_id
         )
 
     def _get_event_sync(
-        self, event_id: str, principal_id: str, scope_id: str
+        self, event_id: str, principal_id: str, scope_id: Scope
     ) -> Optional[Mapping[str, Any]]:
-        del principal_id, scope_id
+        policy = permissions(scope_id)
         with self._require_pool().connection() as connection:
             with connection.cursor() as cursor:
                 cursor.execute(
@@ -567,7 +603,7 @@ class PostgresEventProvider(I3XEventProvider):
             "occurredAt": row[3],
             "recordedAt": row[4],
             "source": row[5],
-            "references": row[7],
+            "references": policy.references(row[7]),
             "payload": row[10],
         }
         optional = (
@@ -576,10 +612,10 @@ class PostgresEventProvider(I3XEventProvider):
             ("causationId", row[9]),
         )
         result.update({name: value for name, value in optional if value is not None})
-        return result
+        return result if policy.allows_event(result) else None
 
     async def query_events(
-        self, query: Mapping[str, Any], *, principal_id: str, scope_id: str
+        self, query: Mapping[str, Any], *, principal_id: str, scope_id: Scope
     ) -> Mapping[str, Any]:
         return await asyncio.to_thread(
             self._query_events_sync,
@@ -630,7 +666,7 @@ class PostgresEventProvider(I3XEventProvider):
         return token
 
     @staticmethod
-    def _load_ancestry(cursor) -> dict[tuple[str, str], set[str]]:
+    def _load_ancestry(cursor) -> dict[tuple[str, int], set[str]]:
         cursor.execute(
             "SELECT element_id, version, base_element_id, base_version "
             "FROM i3x_events.event_type_version"
@@ -639,9 +675,9 @@ class PostgresEventProvider(I3XEventProvider):
             (row[0], row[1]): (row[2], row[3]) if row[2] is not None else None
             for row in cursor.fetchall()
         }
-        result: dict[tuple[str, str], set[str]] = {}
+        result: dict[tuple[str, int], set[str]] = {}
 
-        def ancestors(key: tuple[str, str], trail: set[tuple[str, str]]) -> set[str]:
+        def ancestors(key: tuple[str, int], trail: set[tuple[str, int]]) -> set[str]:
             if key in result:
                 return result[key]
             if key in trail:
@@ -663,7 +699,7 @@ class PostgresEventProvider(I3XEventProvider):
         return result
 
     def _query_events_sync(
-        self, query: dict[str, Any], principal_id: str, scope_id: str
+        self, query: dict[str, Any], principal_id: str, scope_id: Scope
     ) -> Mapping[str, Any]:
         try:
             model = EventQueryModel.model_validate(query)
@@ -688,13 +724,16 @@ class PostgresEventProvider(I3XEventProvider):
         }
         query_fingerprint = fingerprint(query_identity)
         scope_fingerprint = fingerprint(
-            ["event-scope", self._stream_id, principal_id, scope_id]
+            ["event-scope", self._stream_id, principal_id, scope_key(scope_id)]
         )
+        policy = permissions(scope_id)
         now = datetime.now(timezone.utc)
 
         with self._require_pool().connection() as connection:
             with connection.transaction():
                 with connection.cursor() as cursor:
+                    # Retention and the log read must observe the same commit.
+                    cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
                     last_timestamp = None
                     last_event_id = None
                     if model.pageCursor is not None:
@@ -784,6 +823,8 @@ class PostgresEventProvider(I3XEventProvider):
                             expires_at=expires_at,
                         )
 
+                    ancestry = self._load_ancestry(cursor)
+                    check_bounded_history(cursor, model, high_water, canonical_filter, ancestry, policy)
                     time_column = (
                         "e.recorded_at"
                         if model.timeBasis == "recordedAt"
@@ -815,7 +856,6 @@ class PostgresEventProvider(I3XEventProvider):
                     )
                     cursor.execute(sql, parameters)
                     rows = cursor.fetchall()
-                    ancestry = self._load_ancestry(cursor)
 
                     matched_events = []
                     sort_keys = []
@@ -833,7 +873,7 @@ class PostgresEventProvider(I3XEventProvider):
                             "causationId": row[10],
                             "payload": row[11],
                         }
-                        if not matches_filter(
+                        if not policy.matching(
                             event_for_filter,
                             canonical_filter,
                             ancestry.get((row[2], row[3]), set()),
@@ -845,7 +885,7 @@ class PostgresEventProvider(I3XEventProvider):
                             "occurredAt": row[4],
                             "recordedAt": row[5],
                             "source": row[6],
-                            "references": row[8],
+                            "references": policy.references(row[8]),
                             "payload": row[11],
                         }
                         for name, value in (
@@ -894,7 +934,7 @@ class PostgresEventProvider(I3XEventProvider):
         return result
 
     async def create_subscription(
-        self, request: Mapping[str, Any], *, principal_id: str, scope_id: str
+        self, request: Mapping[str, Any], *, principal_id: str, scope_id: Scope
     ) -> Mapping[str, Any]:
         model = self._validate_subscription_request(
             EventSubscriptionCreateModel, request
@@ -907,7 +947,7 @@ class PostgresEventProvider(I3XEventProvider):
         )
 
     async def list_subscriptions(
-        self, client_id: str, *, principal_id: str, scope_id: str
+        self, client_id: str, *, principal_id: str, scope_id: Scope
     ) -> list[Mapping[str, Any]]:
         return await asyncio.to_thread(
             self._require_subscriptions().list_subscriptions,
@@ -917,7 +957,7 @@ class PostgresEventProvider(I3XEventProvider):
         )
 
     async def register(
-        self, request: Mapping[str, Any], *, principal_id: str, scope_id: str
+        self, request: Mapping[str, Any], *, principal_id: str, scope_id: Scope
     ) -> Mapping[str, Any]:
         model = self._validate_subscription_request(EventRegisterModel, request)
         return await asyncio.to_thread(
@@ -928,7 +968,7 @@ class PostgresEventProvider(I3XEventProvider):
         )
 
     async def unregister(
-        self, request: Mapping[str, Any], *, principal_id: str, scope_id: str
+        self, request: Mapping[str, Any], *, principal_id: str, scope_id: Scope
     ) -> None:
         model = self._validate_subscription_request(EventUnregisterModel, request)
         await asyncio.to_thread(
@@ -939,7 +979,7 @@ class PostgresEventProvider(I3XEventProvider):
         )
 
     async def acknowledge(
-        self, request: Mapping[str, Any], *, principal_id: str, scope_id: str
+        self, request: Mapping[str, Any], *, principal_id: str, scope_id: Scope
     ) -> None:
         model = self._validate_subscription_request(EventAcknowledgeModel, request)
         await asyncio.to_thread(
@@ -950,7 +990,7 @@ class PostgresEventProvider(I3XEventProvider):
         )
 
     async def sync(
-        self, request: Mapping[str, Any], *, principal_id: str, scope_id: str
+        self, request: Mapping[str, Any], *, principal_id: str, scope_id: Scope
     ) -> Mapping[str, Any]:
         model = self._validate_subscription_request(EventSyncModel, request)
         return await asyncio.to_thread(
@@ -961,7 +1001,7 @@ class PostgresEventProvider(I3XEventProvider):
         )
 
     async def delete_subscription(
-        self, request: Mapping[str, Any], *, principal_id: str, scope_id: str
+        self, request: Mapping[str, Any], *, principal_id: str, scope_id: Scope
     ) -> None:
         model = self._validate_subscription_request(EventSubscriptionKeyModel, request)
         await asyncio.to_thread(
@@ -972,7 +1012,7 @@ class PostgresEventProvider(I3XEventProvider):
         )
 
     async def stream(
-        self, request: Mapping[str, Any], *, principal_id: str, scope_id: str
+        self, request: Mapping[str, Any], *, principal_id: str, scope_id: Scope
     ) -> AsyncIterator[Mapping[str, Any]]:
         model = self._validate_subscription_request(EventSubscriptionKeyModel, request)
         normalized = event_wire_dict(model)

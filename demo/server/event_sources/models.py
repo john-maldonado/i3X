@@ -14,6 +14,9 @@ from pydantic import (
 )
 
 
+from .revisions import SchemaRevision
+
+
 def validate_event_id(value: str) -> str:
     if not value or value != value.strip():
         raise ValueError("eventId must not be empty or have boundary whitespace")
@@ -30,7 +33,7 @@ class EventWireModel(BaseModel):
 
 class EventTypeRefModel(EventWireModel):
     elementId: str = Field(min_length=1)
-    version: str = Field(min_length=1)
+    version: SchemaRevision
 
 
 class EventReferenceModel(EventWireModel):
@@ -43,7 +46,7 @@ class EventTypeResponseModel(EventWireModel):
     namespaceUri: str = Field(min_length=1)
     sourceTypeId: str = Field(min_length=1)
     displayName: str = Field(min_length=1)
-    version: str = Field(min_length=1)
+    version: SchemaRevision
     baseType: Optional[EventTypeRefModel] = None
     abstract: bool = False
     event_schema: Dict[str, Any] = Field(alias="schema")
@@ -53,7 +56,7 @@ class EventDeclarationResponseModel(EventWireModel):
     elementId: str = Field(min_length=1)
     displayName: str = Field(min_length=1)
     eventTypeId: str = Field(min_length=1)
-    supportedVersions: List[str]
+    supportedVersions: List[SchemaRevision]
     status: str
     references: List[EventReferenceModel] = Field(default_factory=list)
     templateForTypeElementId: Optional[str] = None

@@ -7,7 +7,12 @@ does not change the public API layer.
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import Any, AsyncIterator, Dict, List, Mapping, Optional
+from typing import TYPE_CHECKING, Any, AsyncIterator, Dict, List, Mapping, Optional, Union
+
+if TYPE_CHECKING:
+    from .security import EventScope
+
+Scope = Union[str, "EventScope"]
 
 
 @dataclass(frozen=True)
@@ -67,6 +72,9 @@ class I3XEventProvider(ABC):
 
     provider_name = "event-provider"
 
+    def bind_object_model(self, instance_source, type_source) -> None:
+        """Supply the running exploratory object model to declaration-capable providers."""
+
     @property
     @abstractmethod
     def capabilities(self) -> EventProviderCapabilities:
@@ -96,9 +104,9 @@ class I3XEventProvider(ABC):
         *,
         namespace_uri: Optional[str] = None,
         element_id: Optional[str] = None,
-        version: Optional[str] = None,
+        version: Optional[int] = None,
         principal_id: str,
-        scope_id: str,
+        scope_id: Scope,
     ) -> List[Mapping[str, Any]]:
         self._unsupported("list_event_types")
 
@@ -107,61 +115,61 @@ class I3XEventProvider(ABC):
         *,
         filters: Mapping[str, Any],
         principal_id: str,
-        scope_id: str,
+        scope_id: Scope,
     ) -> List[Mapping[str, Any]]:
         self._unsupported("list_event_declarations")
 
     async def publish_event(
-        self, event: Mapping[str, Any], *, principal_id: str, scope_id: str
+        self, event: Mapping[str, Any], *, principal_id: str, scope_id: Scope
     ) -> Mapping[str, Any]:
         self._unsupported("publish_event")
 
     async def get_event(
-        self, event_id: str, *, principal_id: str, scope_id: str
+        self, event_id: str, *, principal_id: str, scope_id: Scope
     ) -> Optional[Mapping[str, Any]]:
         self._unsupported("get_event")
 
     async def query_events(
-        self, query: Mapping[str, Any], *, principal_id: str, scope_id: str
+        self, query: Mapping[str, Any], *, principal_id: str, scope_id: Scope
     ) -> Mapping[str, Any]:
         self._unsupported("query_events")
 
     async def create_subscription(
-        self, request: Mapping[str, Any], *, principal_id: str, scope_id: str
+        self, request: Mapping[str, Any], *, principal_id: str, scope_id: Scope
     ) -> Mapping[str, Any]:
         self._unsupported("create_subscription")
 
     async def list_subscriptions(
-        self, client_id: str, *, principal_id: str, scope_id: str
+        self, client_id: str, *, principal_id: str, scope_id: Scope
     ) -> List[Mapping[str, Any]]:
         self._unsupported("list_subscriptions")
 
     async def register(
-        self, request: Mapping[str, Any], *, principal_id: str, scope_id: str
+        self, request: Mapping[str, Any], *, principal_id: str, scope_id: Scope
     ) -> Mapping[str, Any]:
         self._unsupported("register")
 
     async def unregister(
-        self, request: Mapping[str, Any], *, principal_id: str, scope_id: str
+        self, request: Mapping[str, Any], *, principal_id: str, scope_id: Scope
     ) -> None:
         self._unsupported("unregister")
 
     async def acknowledge(
-        self, request: Mapping[str, Any], *, principal_id: str, scope_id: str
+        self, request: Mapping[str, Any], *, principal_id: str, scope_id: Scope
     ) -> None:
         self._unsupported("acknowledge")
 
     async def sync(
-        self, request: Mapping[str, Any], *, principal_id: str, scope_id: str
+        self, request: Mapping[str, Any], *, principal_id: str, scope_id: Scope
     ) -> Mapping[str, Any]:
         self._unsupported("sync")
 
     async def stream(
-        self, request: Mapping[str, Any], *, principal_id: str, scope_id: str
+        self, request: Mapping[str, Any], *, principal_id: str, scope_id: Scope
     ) -> AsyncIterator[Mapping[str, Any]]:
         self._unsupported("stream")
 
     async def delete_subscription(
-        self, request: Mapping[str, Any], *, principal_id: str, scope_id: str
+        self, request: Mapping[str, Any], *, principal_id: str, scope_id: Scope
     ) -> None:
         self._unsupported("delete_subscription")

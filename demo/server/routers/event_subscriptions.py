@@ -20,6 +20,7 @@ from event_sources.models import (
     EventUnregisterModel,
     event_wire_dict,
 )
+from event_sources.auth_http import authorized_frames, check_delivery_grant
 from models import SuccessResponse
 from .events import (
     EVENT_ERROR_RESPONSES,
@@ -158,6 +159,7 @@ async def sync_event_subscription(
     result = await provider.sync(
         event_wire_dict(body), principal_id=principal_id, scope_id=scope_id
     )
+    await check_delivery_grant(request)
     return success_response(result)
 
 
@@ -165,7 +167,7 @@ async def sync_event_subscription(
     "/eventsubscriptions/stream",
     operation_id="streamEventSubscription",
     response_class=StreamingResponse,
-    responses=EVENT_ERROR_RESPONSES,
+    responses={**EVENT_ERROR_RESPONSES, 200: {"content": {"text/event-stream": {"schema": {"type": "string"}}}}},
 )
 async def stream_event_subscription(
     request: Request,
@@ -178,7 +180,7 @@ async def stream_event_subscription(
     )
 
     async def encode_frames():
-        async for frame in frames:
+        async for frame in authorized_frames(request, frames):
             yield encode_sse_frame(frame)
 
     return StreamingResponse(

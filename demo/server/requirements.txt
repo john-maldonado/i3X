@@ -9,3 +9,4 @@ genson==1.3.0
 psycopg[binary]==3.3.9
 psycopg-pool==3.3.3
 jsonschema==4.26.0
+referencing==0.37.0

@@ -4,19 +4,17 @@ from copy import deepcopy
 from dataclasses import dataclass
 import json
 from pathlib import Path
-import re
 from typing import Any, Dict, List, Mapping, Optional, Tuple
+from urllib.parse import quote
 
 from jsonschema import Draft202012Validator
+from referencing import Registry, Resource
+from referencing.jsonschema import DRAFT202012
 
 from .event_interface import EventProviderConfigurationError
+from .revisions import revision
 
 
-SEMVER = re.compile(
-    r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)"
-    r"(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?"
-    r"(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$"
-)
 SCHEMA_DIALECT = "https://json-schema.org/draft/2020-12/schema"
 
 
@@ -26,10 +24,11 @@ class CatalogEventType:
     namespace_uri: str
     source_type_id: str
     display_name: str
-    version: str
+    version: int
     abstract: bool
-    base_type: Optional[Tuple[str, str]]
+    base_type: Optional[Tuple[str, int]]
     effective_schema: Dict[str, Any]
+    historical_import: bool
 
 
 @dataclass(frozen=True)
@@ -37,7 +36,7 @@ class CatalogDeclaration:
     element_id: str
     display_name: str
     event_type_id: str
-    supported_versions: Tuple[str, ...]
+    supported_versions: Tuple[int, ...]
     status: str
     references: Tuple[Mapping[str, str], ...]
     template_for_type_element_id: Optional[str]
@@ -64,17 +63,38 @@ def _required_string(item: Mapping[str, Any], name: str, context: str) -> str:
     return value
 
 
-def _check_local_references(schema: Any, context: str) -> None:
-    if isinstance(schema, Mapping):
-        for key, value in schema.items():
-            if key == "$ref" and isinstance(value, str) and not value.startswith("#"):
-                raise _configuration_error(
-                    f"{context} contains unsupported external schema reference {value!r}"
-                )
-            _check_local_references(value, context)
-    elif isinstance(schema, list):
-        for value in schema:
-            _check_local_references(value, context)
+def _revision(value: Any, context: str) -> int:
+    try:
+        return revision(value)
+    except ValueError as error:
+        raise _configuration_error(f"{context}: {error}") from error
+
+
+def _resource_schema(schema, element_id, version, context):
+    """Preserve a schema's local resource boundary when embedded under allOf."""
+    uri = f"urn:i3x:event-schema:{quote(element_id, safe='')}:{version}"
+    resource = Resource.from_contents(schema, default_specification=DRAFT202012)
+    registry = Registry().with_resource(uri, resource).crawl()
+    pending = [(resource, registry.resolver(uri).in_subresource(resource))]
+    has_reference = False
+    while pending:
+        current, resolver = pending.pop()
+        if isinstance(current.contents, Mapping):
+            for keyword in ("$ref", "$dynamicRef"):
+                target = current.contents.get(keyword)
+                if target is not None:
+                    if not isinstance(target, str) or not target.startswith("#"):
+                        raise _configuration_error(f"{context} contains unsupported external schema reference")
+                    try:
+                        resolver.lookup(target)
+                    except Exception as error:
+                        raise _configuration_error(f"{context} cannot resolve {target!r}") from error
+                    has_reference = True
+        for child in current.subresources():
+            pending.append((child, resolver.in_subresource(child)))
+    if has_reference and "$id" not in schema:
+        return {**schema, "$id": uri}
+    return schema
 
 
 def load_event_catalog(path: Path) -> EventCatalog:
@@ -90,17 +110,15 @@ def load_event_catalog(path: Path) -> EventCatalog:
     if not isinstance(raw_types, list) or not isinstance(raw_declarations, list):
         raise _configuration_error("eventTypes and eventDeclarations must be arrays")
 
-    pending: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    pending: Dict[Tuple[str, int], Dict[str, Any]] = {}
     stable_metadata: Dict[str, Tuple[str, str]] = {}
-    order: List[Tuple[str, str]] = []
+    order: List[Tuple[str, int]] = []
     for index, raw in enumerate(raw_types):
         context = f"eventTypes[{index}]"
         if not isinstance(raw, Mapping):
             raise _configuration_error(f"{context} must be an object")
         element_id = _required_string(raw, "elementId", context)
-        version = _required_string(raw, "version", context)
-        if not SEMVER.fullmatch(version):
-            raise _configuration_error(f"{context}.version must be Semantic Versioning")
+        version = _revision(raw.get("version"), context)
         key = (element_id, version)
         if key in pending:
             raise _configuration_error(f"duplicate event type version {element_id}@{version}")
@@ -118,11 +136,12 @@ def load_event_catalog(path: Path) -> EventCatalog:
         if not isinstance(schema, Mapping):
             raise _configuration_error(f"{context}.schema must be an object-form JSON Schema")
         schema = deepcopy(dict(schema))
-        _check_local_references(schema, context)
         try:
             Draft202012Validator.check_schema(schema)
         except Exception as error:
             raise _configuration_error(f"{context}.schema is invalid: {error}") from error
+
+        schema = _resource_schema(schema, element_id, version, context)
 
         base_type = raw.get("baseType")
         base_key = None
@@ -131,11 +150,14 @@ def load_event_catalog(path: Path) -> EventCatalog:
                 raise _configuration_error(f"{context}.baseType must be an object")
             base_key = (
                 _required_string(base_type, "elementId", f"{context}.baseType"),
-                _required_string(base_type, "version", f"{context}.baseType"),
+                _revision(base_type.get("version"), f"{context}.baseType"),
             )
             if base_key == key:
                 raise _configuration_error(f"event type {element_id}@{version} cannot inherit itself")
 
+        historical_import = raw.get("historicalImport", False)
+        if type(historical_import) is not bool:
+            raise _configuration_error(f"{context}.historicalImport must be boolean")
         abstract = raw.get("abstract", False)
         if not isinstance(abstract, bool):
             raise _configuration_error(f"{context}.abstract must be boolean")
@@ -146,16 +168,17 @@ def load_event_catalog(path: Path) -> EventCatalog:
             "display_name": _required_string(raw, "displayName", context),
             "version": version,
             "abstract": abstract,
+            "historical_import": historical_import,
             "base_type": base_key,
             "schema": schema,
         }
         order.append(key)
 
-    resolved: Dict[Tuple[str, str], CatalogEventType] = {}
+    resolved: Dict[Tuple[str, int], CatalogEventType] = {}
     resolution_order: List[CatalogEventType] = []
-    resolving: set[Tuple[str, str]] = set()
+    resolving: set[Tuple[str, int]] = set()
 
-    def resolve(key: Tuple[str, str]) -> CatalogEventType:
+    def resolve(key: Tuple[str, int]) -> CatalogEventType:
         if key in resolved:
             return resolved[key]
         if key in resolving:
@@ -184,6 +207,7 @@ def load_event_catalog(path: Path) -> EventCatalog:
             abstract=item["abstract"],
             base_type=item["base_type"],
             effective_schema=effective_schema,
+            historical_import=item["historical_import"],
         )
         resolving.remove(key)
         resolved[key] = value
@@ -196,7 +220,7 @@ def load_event_catalog(path: Path) -> EventCatalog:
 
     declarations: List[CatalogDeclaration] = []
     declarations_by_id: Dict[str, CatalogDeclaration] = {}
-    versions_by_type: Dict[str, set[str]] = {}
+    versions_by_type: Dict[str, set[int]] = {}
     for event_type in event_types:
         versions_by_type.setdefault(event_type.element_id, set()).add(event_type.version)
 
@@ -211,8 +235,9 @@ def load_event_catalog(path: Path) -> EventCatalog:
         if event_type_id not in versions_by_type:
             raise _configuration_error(f"{context} references unknown event type {event_type_id}")
         supported = raw.get("supportedVersions", [])
-        if not isinstance(supported, list) or any(not isinstance(v, str) for v in supported):
-            raise _configuration_error(f"{context}.supportedVersions must be a string array")
+        if not isinstance(supported, list):
+            raise _configuration_error(f"{context}.supportedVersions must be a revision array")
+        supported = [_revision(v, f"{context}.supportedVersions") for v in supported]
         if len(set(supported)) != len(supported):
             raise _configuration_error(f"{context}.supportedVersions contains duplicates")
         unknown_versions = set(supported) - versions_by_type[event_type_id]

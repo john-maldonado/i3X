@@ -5,7 +5,7 @@
       "namespaceUri": "urn:i3x:conformance",
       "sourceTypeId": "BatchCompleted",
       "displayName": "Batch Completed",
-      "version": "1.0.0",
+      "version": 1,
       "schema": {
         "type": "object",
         "properties": {
@@ -21,7 +21,7 @@
       "namespaceUri": "urn:i3x:conformance",
       "sourceTypeId": "BatchCompleted",
       "displayName": "Batch Completed",
-      "version": "2.0.0",
+      "version": 2,
       "schema": {
         "type": "object",
         "properties": {
@@ -38,7 +38,7 @@
       "namespaceUri": "urn:i3x:demo:manufacturing",
       "sourceTypeId": "EquipmentEvent",
       "displayName": "Equipment Event",
-      "version": "1.0.0",
+      "version": 1,
       "abstract": true,
       "schema": {
         "type": "object",
@@ -51,8 +51,8 @@
       "namespaceUri": "urn:i3x:demo:manufacturing",
       "sourceTypeId": "MachineAlarm",
       "displayName": "Machine Alarm",
-      "version": "1.0.0",
-      "baseType": {"elementId": "demo.EquipmentEvent", "version": "1.0.0"},
+      "version": 1,
+      "baseType": {"elementId": "demo.EquipmentEvent", "version": 1},
       "schema": {
         "type": "object",
         "properties": {
@@ -68,7 +68,7 @@
       "elementId": "demo-batch-completed",
       "displayName": "Demo Batch Completed",
       "eventTypeId": "conformance.BatchCompleted",
-      "supportedVersions": ["1.0.0", "2.0.0"],
+      "supportedVersions": [1, 2],
       "status": "active",
       "references": []
     },
@@ -76,7 +76,16 @@
       "elementId": "machine-alarm-template",
       "displayName": "Machine Alarm Template",
       "eventTypeId": "demo.MachineAlarm",
-      "supportedVersions": ["1.0.0"],
+      "supportedVersions": [1],
+      "status": "active",
+      "templateForTypeElementId": "work-unit-type",
+      "references": []
+    },
+    {
+      "elementId": "work-center-machine-alarm-template",
+      "displayName": "Work Center Machine Alarm",
+      "eventTypeId": "demo.MachineAlarm",
+      "supportedVersions": [1],
       "status": "active",
       "templateForTypeElementId": "work-center-type",
       "references": []
@@ -85,7 +94,7 @@
       "elementId": "pump-101-machine-alarm",
       "displayName": "Pump 101 Machine Alarm",
       "eventTypeId": "demo.MachineAlarm",
-      "supportedVersions": ["1.0.0"],
+      "supportedVersions": [1],
       "status": "active",
       "inheritedFrom": "machine-alarm-template",
       "instanceElementId": "pump-101",
@@ -100,7 +109,7 @@
       "elementId": "conformance.mount.template",
       "displayName": "Conformance Mixer Completion Template",
       "eventTypeId": "conformance.BatchCompleted",
-      "supportedVersions": ["1.0.0", "2.0.0"],
+      "supportedVersions": [1, 2],
       "status": "active",
       "templateForTypeElementId": "conformance.mount.MixerType",
       "references": []
@@ -109,7 +118,7 @@
       "elementId": "conformance.mount.mixer1-completed",
       "displayName": "Conformance Mixer 1 Completed",
       "eventTypeId": "conformance.BatchCompleted",
-      "supportedVersions": ["1.0.0", "2.0.0"],
+      "supportedVersions": [1, 2],
       "status": "active",
       "inheritedFrom": "conformance.mount.template",
       "instanceElementId": "conformance.mount.mixer1",
@@ -124,7 +133,7 @@
       "elementId": "conformance.mount.mixer2-completed",
       "displayName": "Conformance Mixer 2 Completed",
       "eventTypeId": "conformance.BatchCompleted",
-      "supportedVersions": ["1.0.0", "2.0.0"],
+      "supportedVersions": [1, 2],
       "status": "active",
       "inheritedFrom": "conformance.mount.template",
       "instanceElementId": "conformance.mount.mixer2",
@@ -139,7 +148,7 @@
       "elementId": "conformance.mount.shared",
       "displayName": "Conformance Shared Batch Completed",
       "eventTypeId": "conformance.BatchCompleted",
-      "supportedVersions": ["1.0.0", "2.0.0"],
+      "supportedVersions": [1, 2],
       "status": "active",
       "references": [
         {
@@ -156,7 +165,7 @@
       "elementId": "conformance.mount.cell-completed",
       "displayName": "Conformance Cell Batch Completed",
       "eventTypeId": "conformance.BatchCompleted",
-      "supportedVersions": ["1.0.0", "2.0.0"],
+      "supportedVersions": [1, 2],
       "status": "active",
       "references": [
         {
@@ -169,7 +178,7 @@
       "elementId": "conformance.mount.standalone",
       "displayName": "Conformance Standalone Batch Completed",
       "eventTypeId": "conformance.BatchCompleted",
-      "supportedVersions": ["1.0.0", "2.0.0"],
+      "supportedVersions": [1, 2],
       "status": "active",
       "references": []
     },
@@ -177,7 +186,7 @@
       "elementId": "conformance.mount.retired",
       "displayName": "Conformance Retired Batch Completed",
       "eventTypeId": "conformance.BatchCompleted",
-      "supportedVersions": ["1.0.0", "2.0.0"],
+      "supportedVersions": [1, 2],
       "status": "retired",
       "references": [
         {

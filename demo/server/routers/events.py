@@ -4,7 +4,9 @@ from typing import List, Optional, Tuple
 
 from fastapi import APIRouter, Depends, Query, Request
 
+from event_sources.revisions import QueryRevision
 from event_sources.event_interface import EventProviderError
+from event_sources.security import ALL, Scope
 from event_sources.models import (
     EventDeclarationResponseModel,
     EventErrorResponseModel,
@@ -43,6 +45,9 @@ EVENT_ERROR_RESPONSES = {
 
 
 def get_event_provider(request: Request):
+    access = getattr(request.state, "event_access", None)
+    if access is not None:
+        access.scope.require_operation(request.scope["route"].operation_id)
     provider = getattr(request.app.state, "event_provider", None)
     if provider is None:
         raise EventProviderError(
@@ -50,10 +55,15 @@ def get_event_provider(request: Request):
             "CAPABILITY_UNSUPPORTED",
             "Industrial Events extension is not enabled",
         )
+    if access is not None and access.scope != ALL and not getattr(provider, "supports_event_policy", False):
+        raise EventProviderError(403, "FORBIDDEN", "Provider cannot enforce the deployment policy")
     return provider
 
 
-def get_event_security_context(request: Request) -> Tuple[str, str]:
+def get_event_security_context(request: Request) -> Tuple[str, Scope]:
+    access = getattr(request.state, "event_access", None)
+    if access is not None:
+        return access.principal_id, access.scope
     context = getattr(request.app.state, "event_security_context", {})
     return (
         context.get("principal_id", "anonymous-development"),
@@ -72,7 +82,7 @@ async def list_event_types(
     request: Request,
     namespaceUri: Optional[str] = Query(default=None, min_length=1),
     elementId: Optional[str] = Query(default=None, min_length=1),
-    version: Optional[str] = Query(default=None, min_length=1),
+    version: Optional[QueryRevision] = Query(default=None),
     provider=Depends(get_event_provider),
 ):
     principal_id, scope_id = get_event_security_context(request)

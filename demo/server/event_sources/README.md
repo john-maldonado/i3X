@@ -12,7 +12,7 @@ changes were made to the v0.4 wire contract.
 ## 1. Components and storage boundaries
 
 - API adapter: explicit request/response validation against bundled OpenAPI; i3X envelopes, auth context, error mapping. Do not treat framework-generated OpenAPI as the normative contract. Integrate `/info` with the host i3X server rather than replacing existing core capabilities.
-- Catalog: immutable type versions and base links, materialized effective schemas; standalone declarations and stable inherited IDs. Administration through fixture/config loader, not new normative HTTP endpoints. Validate semantic version, cycles, base constraints, supported versions, declaration identity and retirement; no remote schema resolution from untrusted URLs.
+- Catalog: immutable type versions and base links, materialized effective schemas; standalone declarations and stable inherited IDs. Administration through fixture/config loader, not new normative HTTP endpoints. Validate positive, immutable integer revisions per event type (1 through 2147483647), cycles, base constraints, supported versions, declaration identity and retirement; no remote schema resolution from untrusted URLs.
 - Event store: append idempotently, capture committed boundary, resolve replay start, read ordered bounded scans, query stable historical pages and retrieve occurrence. Return backend-native opaque positions through a typed internal interface. No global integer cursor assumption in the public API.
 - Subscription store: owned containers, independent registrations, immutable canonical filters, original starts, issued positions and cumulative acknowledgments. For this backend both stores share one PostgreSQL transaction manager. Future backends must explicitly define how they coordinate durable publication, catalog, and consumption metadata; do not pretend arbitrary stores support cross-store atomicity.
 - Authorization adapter: stable principal and scope identity, independently authorized operations, row-level filtering, versioned effective scope for resume. Test mode requires explicit local fixture auth; production requires TLS/auth integrated with host. Do not advertise production compliance for dev mode.
@@ -135,12 +135,12 @@ kit, and upstream core suite are release gates.
 - Derived type matching, scope changes and catalog evolution: define what invalidates old cursors when an authorization policy changes; new types naturally match future all-version subscriptions but historical reinterpretation is not allowed.
 - Publication lock performance, receipt retention/privacy, issued-token cleanup,
   catalog pagination, subscription-create idempotency, LISTEN/NOTIFY latency, and
-  production authentication integration remain open. No trimming in MVP avoids
-  false claims of historical completeness; it is not a production retention plan.
+  deployment-specific identity integration remain operational choices. Infrastructure
+  schedules trimming. A bounded query with evidence of matching loss returns 410.
 - Application code enforces immutable records, schema validation, ancestry cycles,
   accepted versions, issuance semantics, and authorization. Add least-privilege
-  roles and administrative routines before production deployment. Migrations 001,
-  002, 003, and 004 have been exercised together against a PostgreSQL 16.16 database.
+  roles and administrative routines before production deployment. Migrations 001 through 007 have been exercised on PostgreSQL 16.16, including
+  upgrade from a populated pre-amendment database.
 
 ## 8. Local semantic checks
 

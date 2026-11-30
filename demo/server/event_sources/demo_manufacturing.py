@@ -47,7 +47,7 @@ def occurrence(source: str, batch_number: int, weight: float):
         "eventId": f"urn:uuid:{uuid.uuid4()}",
         "eventType": {
             "elementId": "conformance.BatchCompleted",
-            "version": "2.0.0",
+            "version": 2,
         },
         "source": source,
         "occurredAt": datetime.now(timezone.utc).isoformat(),

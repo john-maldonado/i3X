@@ -23,7 +23,7 @@ def test_manufacturing_catalog_materializes_inheritance_and_declarations():
         for event_type in catalog.event_types
         if event_type.element_id == "demo.MachineAlarm"
     )
-    assert alarm.base_type == ("demo.EquipmentEvent", "1.0.0")
+    assert alarm.base_type == ("demo.EquipmentEvent", 1)
     validator = Draft202012Validator(alarm.effective_schema)
     assert validator.is_valid(
         {"equipmentId": "pump-101", "severity": 3, "message": "High vibration"}
@@ -76,8 +76,8 @@ def test_inheritance_cycle_is_rejected(tmp_path):
                 "namespaceUri": "urn:test",
                 "sourceTypeId": "A",
                 "displayName": "A",
-                "version": "1.0.0",
-                "baseType": {"elementId": "B", "version": "1.0.0"},
+                "version": 1,
+                "baseType": {"elementId": "B", "version": 1},
                 "schema": {"type": "object"},
             },
             {
@@ -85,8 +85,8 @@ def test_inheritance_cycle_is_rejected(tmp_path):
                 "namespaceUri": "urn:test",
                 "sourceTypeId": "B",
                 "displayName": "B",
-                "version": "1.0.0",
-                "baseType": {"elementId": "A", "version": "1.0.0"},
+                "version": 1,
+                "baseType": {"elementId": "A", "version": 1},
                 "schema": {"type": "object"},
             },
         ]
@@ -103,7 +103,7 @@ def test_publish_model_rejects_non_path_safe_event_ids(event_id):
         PublishEventModel.model_validate(
             {
                 "eventId": event_id,
-                "eventType": {"elementId": "T", "version": "1.0.0"},
+                "eventType": {"elementId": "T", "version": 1},
                 "source": "test",
                 "occurredAt": "2026-11-29T12:00:00Z",
                 "payload": {},
@@ -117,7 +117,7 @@ def test_publish_model_requires_object_payload(payload):
         PublishEventModel.model_validate(
             {
                 "eventId": "event-1",
-                "eventType": {"elementId": "T", "version": "1.0.0"},
+                "eventType": {"elementId": "T", "version": 1},
                 "source": "test",
                 "occurredAt": "2026-11-29T12:00:00Z",
                 "payload": payload,

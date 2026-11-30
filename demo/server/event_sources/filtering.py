@@ -6,6 +6,7 @@ import json
 from typing import Any, Dict, Iterable, Mapping, Optional, Sequence, Tuple
 
 from .event_interface import EventProviderError
+from .revisions import revision
 
 
 SELECTOR_FIELDS = (
@@ -108,10 +109,14 @@ def canonicalize_filter(value: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
         for item in selected:
             if not isinstance(item, Mapping):
                 raise _invalid("typeVersions entries must be objects")
+            try:
+                selected_revision = revision(item.get("version"))
+            except ValueError as error:
+                raise _invalid(str(error)) from error
             versions.add(
                 (
                     _canonical_text(item.get("elementId"), "typeVersions.elementId"),
-                    _canonical_text(item.get("version"), "typeVersions.version"),
+                    selected_revision,
                 )
             )
         canonical["typeVersions"] = [
@@ -166,22 +171,22 @@ def fingerprint(value: Any) -> str:
     return hashlib.sha256(canonical_dumps(value).encode("utf-8")).hexdigest()
 
 
-def _json_equal(left: Any, right: Any) -> bool:
+def json_equal(left: Any, right: Any) -> bool:
     if isinstance(left, bool) or isinstance(right, bool):
         return type(left) is type(right) and left == right
     if isinstance(left, (int, float, Decimal)) and isinstance(
         right, (int, float, Decimal)
     ):
-        return _canonical_number(left) == _canonical_number(right)
+        return Decimal(str(left)) == Decimal(str(right))
     if type(left) is not type(right):
         return False
     if isinstance(left, list):
         return len(left) == len(right) and all(
-            _json_equal(a, b) for a, b in zip(left, right)
+            json_equal(a, b) for a, b in zip(left, right)
         )
     if isinstance(left, Mapping):
         return left.keys() == right.keys() and all(
-            _json_equal(left[key], right[key]) for key in left
+            json_equal(left[key], right[key]) for key in left
         )
     return left == right
 
@@ -249,11 +254,11 @@ def _matches_predicate(payload: Mapping[str, Any], predicate: Mapping[str, Any])
     if candidate is MISSING:
         return False
     if operator == "eq":
-        return _json_equal(candidate, operand)
+        return json_equal(candidate, operand)
     if operator == "ne":
-        return not _json_equal(candidate, operand)
+        return not json_equal(candidate, operand)
     if operator == "in":
-        return any(_json_equal(candidate, item) for item in operand)
+        return any(json_equal(candidate, item) for item in operand)
     return _ordered_compare(candidate, operand, operator)
 
 

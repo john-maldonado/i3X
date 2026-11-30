@@ -42,7 +42,7 @@ def provider():
     asyncio.run(value.stop())
 
 
-def event(*, event_id=None, version="1.0.0", payload=None, declaration_id=None):
+def event(*, event_id=None, version=1, payload=None, declaration_id=None):
     value = {
         "eventId": event_id or f"urn:uuid:{uuid.uuid4()}",
         "eventType": {
@@ -73,7 +73,7 @@ def test_catalog_discovery_and_inherited_declaration(provider):
     assert len(types) == 1
     assert types[0]["baseType"] == {
         "elementId": "demo.EquipmentEvent",
-        "version": "1.0.0",
+        "version": 1,
     }
     assert len(types[0]["schema"]["allOf"]) == 3
 
@@ -158,6 +158,18 @@ def test_durable_idempotent_publication_and_retrieval(provider):
     assert (error.value.status, error.value.code) == (409, "EVENT_ID_CONFLICT")
 
 
+def test_retry_distinguishes_boolean_marker_from_numeric_marker(provider):
+    request = event(payload={"equipmentId":"pump-101", "severity":2, "message":"Synthetic alarm", "marker":1})
+    request["eventType"] = {"elementId":"demo.MachineAlarm", "version":1}
+    actor = {"principal_id":"integration", "scope_id":"all"}
+    first = call(provider.publish_event(request, **actor))
+    assert first["duplicate"] is False
+    request["payload"]["marker"] = True
+    with pytest.raises(EventProviderError) as error:
+        call(provider.publish_event(request, **actor))
+    assert (error.value.status, error.value.code) == (409, "EVENT_ID_CONFLICT")
+
+
 def test_publication_rejects_schema_abstract_and_declaration_mismatch(provider):
     invalid = event(payload={"batchNumber": 9})
     with pytest.raises(EventProviderError) as schema_error:
@@ -173,7 +185,7 @@ def test_publication_rejects_schema_abstract_and_declaration_mismatch(provider):
 
     abstract = {
         "eventId": f"urn:uuid:{uuid.uuid4()}",
-        "eventType": {"elementId": "demo.EquipmentEvent", "version": "1.0.0"},
+        "eventType": {"elementId": "demo.EquipmentEvent", "version": 1},
         "source": "phase-2-integration",
         "occurredAt": "2026-11-29T20:00:00Z",
         "payload": {"equipmentId": "pump-101"},
@@ -291,7 +303,7 @@ def test_declaration_version_roll_preserves_historical_occurrence(provider, tmp_
         for item in document["eventDeclarations"]
         if item["elementId"] == "demo-batch-completed"
     )
-    declaration["supportedVersions"] = ["2.0.0"]
+    declaration["supportedVersions"] = [2]
     rolled_catalog = tmp_path / "rolled-catalog.json"
     rolled_catalog.write_text(json.dumps(document), encoding="utf-8")
     reconciler = PostgresEventProvider(
@@ -314,7 +326,7 @@ def test_declaration_version_roll_preserves_historical_occurrence(provider, tmp_
         assert error.value.code == "INVALID_DECLARATION"
 
         current = event(
-            version="2.0.0",
+            version=2,
             payload={
                 "batchNumber": 10,
                 "actualWeightLb": 2401,
@@ -331,7 +343,7 @@ def test_declaration_version_roll_preserves_historical_occurrence(provider, tmp_
             provider.get_event(
                 historical["eventId"], principal_id="integration", scope_id="all"
             )
-        )["eventType"]["version"] == "1.0.0"
+        )["eventType"]["version"] == 1
     finally:
         restore = PostgresEventProvider(
             {

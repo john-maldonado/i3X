@@ -112,9 +112,13 @@ def subscribe(call, source, who="operator", client=None):
     return {"clientId": client, "subscriptionId": r.json()["result"]["subscriptionId"]}
 
 
-def test_uniform_principals_share_records_and_isolate_subscription_state(secured_server):
-    call, _ = secured_server
+@pytest.mark.parametrize("restricted", [False, True], ids=["uniform", "restricted"])
+def test_principals_share_records_and_isolate_subscription_state(secured_server, restricted):
+    call, grant = secured_server
     source = uuid.uuid4().hex
+    if restricted:
+        for who in ("producer", "operator"):
+            grant(who, EventScope(sources={source}, event_types={TYPE}))
     operator = subscribe(call, source)
     producer = subscribe(call, source, "producer", operator["clientId"])
     event = occurrence(source)
@@ -125,6 +129,14 @@ def test_uniform_principals_share_records_and_isolate_subscription_state(secured
         assert call(who, "GET", "/events/" + event["eventId"]).json()["result"]["source"] == source
         batch = call(who, "POST", "/eventsubscriptions/sync", json=key).json()["result"]
         assert batch["registrations"][0]["deliveries"][0]["event"]["eventId"] == event["eventId"]
+        other_user = "operator" if who == "producer" else "producer"
+        cursor = batch["registrations"][0]["deliveries"][0]["cursor"]
+        resume = {"registrationId":"resume", "filter":{"sources":[source]},
+                  "start":{"mode":"resume","cursor":cursor}}
+        rejected = call(other_user, "POST", "/eventsubscriptions", json={
+            "clientId": other["clientId"], "registrations":[resume]})
+        assert rejected.status_code == 409
+        assert rejected.json()["responseDetail"]["code"] == "CURSOR_SCOPE_MISMATCH"
         assert call(who, "POST", "/eventsubscriptions/sync", json=other).status_code == 404
         assert call(who, "POST", "/eventsubscriptions/delete", json=other).status_code == 404
     for who, key in (("operator", operator), ("producer", producer)):

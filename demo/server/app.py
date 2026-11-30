@@ -19,8 +19,11 @@ from routers.events import events
 from routers.event_subscriptions import event_subscriptions
 from routers.utils import _HTTP_TITLES
 from data_sources.factory import DataSourceFactory
+from data_sources.manager import DataSourceManager
+from data_sources.mock.event_fixture import install_manufacturing_objects
 from event_sources.factory import EventProviderFactory
 from event_sources.event_interface import EventProviderError
+from event_sources.auth_http import AuthenticationMiddleware, configure_security
 
 
 # Load configuration helper function
@@ -78,10 +81,6 @@ async def lifespan(app: FastAPI):
     app.state.event_provider = event_provider
 
     try:
-        if event_provider is not None:
-            await event_provider.start()
-            print(f"Using event provider: {event_provider.provider_name.upper()}")
-
         # Create callback function that passes subscriptions and data source to the handler
         def callback(instance, value):
             handle_data_source_update(
@@ -89,7 +88,14 @@ async def lifespan(app: FastAPI):
             )
 
         # Start the data source with the callback
+        if event_provider is not None:
+            install_manufacturing_objects(data_source, config["events"])
         data_source.start(callback)
+        if event_provider is not None:
+            sources = data_source.object_model_sources() if isinstance(data_source, DataSourceManager) else (data_source, data_source)
+            event_provider.bind_object_model(*sources)
+            await event_provider.start()
+            print(f"Using event provider: {event_provider.provider_name.upper()}")
 
         # Start subscription worker thread
         SUBSCRIPTION_THREAD_FLAG["running"] = True
@@ -269,6 +275,8 @@ app.state.subscription_ttl_seconds = config.get("subscriptions", {}).get("ttl_se
 app.state.app_config = app_config
 app.state.capabilities_config = config.get("capabilities", {})
 app.state.event_provider = None
+app.state.http_security = configure_security(config.get("security"))
+app.add_middleware(AuthenticationMiddleware)
 event_security = config.get("events", {}).get("development_security", {})
 app.state.event_security_context = {
     "principal_id": event_security.get("principal_id", "anonymous-development"),
