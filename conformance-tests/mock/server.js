@@ -637,7 +637,7 @@ const routes = {
         .filter((u) => u.timestamp);
       if (updates.length) res.write(`data: ${JSON.stringify(updates)}\n\n`);
     }, 2000);
-    req.on('close', () => {
+    res.on('close', () => {
       clearInterval(timer);
       if (sub.streamRes === res) sub.streamRes = null;
     });

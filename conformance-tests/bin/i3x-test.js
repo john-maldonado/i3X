@@ -15,6 +15,11 @@ Usage:
   i3x-test mock [-p PORT]             Run the built-in compliant reference server (default port 8331)
 
 Run options:
+  --profile industrial-events  Run the v0.4 event checks alongside core 1.0
+  --event-writes             Create test subscriptions and durable synthetic events
+                             on a disposable server. --no-writes overrides this.
+                             The profile can read I3X_TEST_TOKEN and I3X_TEST_OTHER_TOKEN
+                             for two independently authenticated fixture accounts.
   --token <token>            Bearer token authentication
   --basic <user:pass>        HTTP Basic authentication
   --header "<Name: value>"   Custom header (repeatable; first use wins for auth)
@@ -47,7 +52,9 @@ const SYMBOL = {
   pass: green('✓'),
   fail: red('✗'),
   warn: yellow('⚠'),
-  skip: dim('–')
+  skip: dim('–'),
+  omitted: dim('–'),
+  unverified: yellow('?')
 };
 
 function parseRunArgs(argv) {
@@ -64,7 +71,11 @@ function parseRunArgs(argv) {
       const raw = String(argv[++i] || '');
       const idx = raw.indexOf(':');
       if (idx > 0) config.headers[raw.slice(0, idx).trim()] = raw.slice(idx + 1).trim();
-    } else if (a === '--no-writes') config.includeWrites = false;
+    } else if (a === '--profile') {
+      config.profile = argv[++i];
+      if (!['industrial-events', 'core'].includes(config.profile)) throw new Error('Choose profile core or industrial-events.');
+    } else if (a === '--event-writes') config.eventWrites = true;
+    else if (a === '--no-writes') config.includeWrites = false;
     else if (a === '--timeout') config.timeoutMs = parseInt(argv[++i], 10) || 15000;
     else if (a === '--insecure') config.insecure = true;
     else if (a === '--json') out.jsonPath = argv[++i];
@@ -73,6 +84,12 @@ function parseRunArgs(argv) {
     else positional.push(a);
   }
   config.endpoint = positional[0];
+  if (config.profile === 'industrial-events') {
+    if (config.auth.type === 'none' && !Object.keys(config.headers).length && process.env.I3X_TEST_TOKEN) {
+      config.auth = { type: 'bearer', token: process.env.I3X_TEST_TOKEN };
+    }
+    config.otherToken = process.env.I3X_TEST_OTHER_TOKEN;
+  }
   return out;
 }
 
@@ -95,7 +112,7 @@ async function cmdRun(argv) {
   console.log(dim(`Target: ${config.endpoint}\n`));
 
   let lastPhase = null;
-  const { results, summary } = await runSuite(config, (e) => {
+  const { results, summary, profiles } = await runSuite(config, (e) => {
     if (e.type === 'note') console.log(dim(`  ${e.message}`));
     if (e.type === 'phase' && !quiet) {
       lastPhase = e.name;
@@ -156,19 +173,31 @@ async function cmdRun(argv) {
   }
   console.log('');
 
+  const events = profiles?.['industrial-events'];
+  if (events) {
+    console.log(bold('Industrial Events v' + events.version + ' — ' + events.verdict));
+    const { pass, fail, omitted, unverified } = events.counts;
+    console.log('  ' + pass + ' passed · ' + fail + ' failed · ' + omitted + ' omitted · ' + unverified + ' unverified');
+    if (events.omittedCapabilities.length) console.log('  Omitted capabilities — ' + events.omittedCapabilities.join(', '));
+    for (const r of events.results.filter(r => r.status === 'unverified')) console.log('  ' + r.id + ' ' + r.name + ' — ' + r.message);
+    console.log('  Additional evidence requires backend tests');
+    for (const item of events.backendEvidence) console.log('    ' + item.message);
+  }
   if (jsonPath) {
     const report = {
       generatedBy: 'i3x-test-suite',
       suite: { specVersion: SPEC_VERSION, build: BUILD },
       endpoint: config.endpoint,
       summary,
-      results
+      results,
+      ...(profiles && { profiles })
     };
     fs.writeFileSync(path.resolve(jsonPath), JSON.stringify(report, null, 2));
     console.log(dim(`Report written to ${jsonPath}\n`));
   }
 
-  process.exit(summary.verdict === 'Not Compliant' || summary.verdict === 'Error' ? 1 : 0);
+  if (summary.verdict === 'Not Compliant' || summary.verdict === 'Error' || events?.counts.fail) process.exit(1);
+  process.exit(events && events.verdict !== 'Portable checks passed' ? 2 : 0);
 }
 
 function wrap(text, width, indent) {

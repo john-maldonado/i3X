@@ -49,6 +49,11 @@ async function handleRun(req, res) {
     return;
   }
 
+  if (!config || typeof config !== 'object' || (config.profile !== undefined && !['core', 'industrial-events'].includes(config.profile))) {
+    res.writeHead(400, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'Choose profile core or industrial-events.' }));
+    return;
+  }
   if (activeRuns >= MAX_CONCURRENT_RUNS) {
     res.writeHead(429, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ error: 'Too many concurrent test runs; try again in a minute.' }));
@@ -61,6 +66,9 @@ async function handleRun(req, res) {
     auth: config.auth && typeof config.auth === 'object' ? config.auth : { type: 'none' },
     headers: {},
     includeWrites: config.includeWrites !== false,
+    profile: config.profile,
+    eventWrites: config.eventWrites === true,
+    otherToken: typeof config.otherToken === 'string' ? config.otherToken : undefined,
     timeoutMs: Math.min(Math.max(parseInt(config.timeoutMs, 10) || 20000, 1000), 60000),
     // Accept self-signed certs (dev/test servers). Node's fetch has no
     // per-request switch, so the engine toggles NODE_TLS_REJECT_UNAUTHORIZED
@@ -89,7 +97,7 @@ async function handleRun(req, res) {
   }, 15000);
 
   let aborted = false;
-  req.on('close', () => {
+  res.on('close', () => {
     aborted = true;
   });
 

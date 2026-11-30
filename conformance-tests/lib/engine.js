@@ -3,6 +3,7 @@
 const { makeClient } = require('./client');
 const { REFS, SDK_DOCS } = require('./specrefs');
 const { computeSummary } = require('./report');
+const eventProfile = require('./event-profile');
 
 const PHASES = [
   { name: 'Transport & Server Info', tests: require('./tests/transport') },
@@ -31,6 +32,7 @@ async function resolveBaseUrl(config, emit) {
   if (!supplied) throw new Error('No endpoint supplied');
   if (!/^https?:\/\//i.test(supplied)) throw new Error(`Endpoint must start with http:// or https:// (got "${supplied}")`);
   const candidates = /\/v\d+$/.test(supplied) ? [supplied] : [supplied + '/v1', supplied];
+  let protectedBase;
   for (const base of candidates) {
     const client = makeClient({ ...config, baseUrl: base });
     const res = await client.request('GET', '/info', { noAuth: true });
@@ -41,10 +43,12 @@ async function resolveBaseUrl(config, emit) {
       return base;
     }
     // Auth-protected /info violates the spec, but still identifies the base.
-    if (res.ok && (res.status === 401 || res.status === 403)) return base;
+    // A global auth middleware can also protect nonexistent routes. Prefer a
+    // candidate with a public /info before diagnosing protected discovery.
+    if (res.ok && (res.status === 401 || res.status === 403)) protectedBase ??= base;
   }
   // Fall back to the supplied URL so CORE-01 reports the failure with detail.
-  return candidates[0];
+  return protectedBase || candidates[0];
 }
 
 /**
@@ -115,8 +119,20 @@ async function runSuiteInner(config, emit) {
   }
 
   const tests = allTests();
+  const includeEvents = cfg.profile === eventProfile.id;
+  const total = tests.length + (includeEvents ? eventProfile.count : 0);
   const results = [];
   const ctx = { config: cfg };
+  async function finish(summary) {
+    const report = { results, summary };
+    if (includeEvents) report.profiles = { [eventProfile.id]: await eventProfile.runEventProfile(ctx, emit, tests.length) };
+    emit({ type: 'done', ...report });
+    if (includeEvents) {
+      const { auth, headers, otherToken, ...publicConfig } = cfg;
+      return { ...report, config: publicConfig };
+    }
+    return { ...report, config: cfg };
+  }
 
   let base;
   try {
@@ -132,12 +148,11 @@ async function runSuiteInner(config, emit) {
       notes: [e.message],
       docsUrl: SDK_DOCS
     };
-    emit({ type: 'done', summary, results });
-    return { results, summary, config: cfg };
+    return finish(summary);
   }
 
   ctx.client = makeClient({ ...cfg, baseUrl: base });
-  emit({ type: 'start', endpoint: base, total: tests.length, startedAt: new Date().toISOString() });
+  emit({ type: 'start', endpoint: base, total, startedAt: new Date().toISOString() });
 
   let lastPhase = null;
   let index = 0;
@@ -157,7 +172,7 @@ async function runSuiteInner(config, emit) {
       refTitle: ref && ref.title,
       refUrl: ref && ref.url
     };
-    emit({ type: 'test:start', ...meta, index, total: tests.length });
+    emit({ type: 'test:start', ...meta, index, total });
 
     let outcome;
     const started = Date.now();
@@ -182,12 +197,10 @@ async function runSuiteInner(config, emit) {
 
     const result = { ...meta, ...outcome, ms: Date.now() - started, index };
     results.push(result);
-    emit({ type: 'test:end', ...result, total: tests.length });
+    emit({ type: 'test:end', ...result, total });
   }
 
-  const summary = computeSummary(results, ctx);
-  emit({ type: 'done', summary, results });
-  return { results, summary, config: cfg };
+  return finish(computeSummary(results, ctx));
 }
 
 module.exports = { runSuite, allTests, PHASES };

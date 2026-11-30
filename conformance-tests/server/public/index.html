@@ -76,6 +76,9 @@
   .verdict.compat h2 { color: var(--teal); }
   .verdict.fail { background: #2b1517; border-color: var(--red); }
   .verdict.fail h2 { color: var(--red); }
+  .verdict.partial { border-color: var(--muted); }
+  .sym.unverified, .detail.unverified { color: var(--yellow); }
+  .sym.omitted, .detail.omitted { color: var(--muted); }
   .verdict ul { margin: 12px 0 0; padding-left: 20px; font-size: 13.5px; }
   .verdict li { margin-bottom: 10px; }
   .verdict li a { color: var(--blue); }
@@ -107,6 +110,11 @@
   <div class="card" id="configCard">
     <label for="endpoint">Server endpoint URL — the full versioned base, including the <code>/v1</code> prefix</label>
     <input type="text" id="endpoint" placeholder="https://your-server.example.com/i3x/v1" autocomplete="off">
+    <label for="profile">Test profile</label>
+    <select id="profile">
+      <option value="core">Core i3X 1.0</option>
+      <option value="industrial-events">Core i3X 1.0 + Industrial Events v0.4.0</option>
+    </select>
 
     <div class="row" style="margin-top:14px">
       <div>
@@ -137,14 +145,20 @@
       </div>
     </div>
     <div id="authFields"></div>
+    <div id="eventOptions" class="hidden">
+      <label for="otherToken">Second principal’s bearer token (optional, for isolation checks)</label>
+      <input type="password" id="otherToken" autocomplete="off">
+      <label class="check"><input type="checkbox" id="eventWrites">
+        Run event write checks on this disposable server</label>
+      <p class="hint">Uses the Industrial Events manufacturing fixture. Test subscriptions are deleted after each check. Published occurrences remain in history.</p>
+    </div>
 
     <div class="check">
       <input type="checkbox" id="includeWrites" checked>
-      <span>Run write tests if the server declares update capabilities</span>
+      <span>Allow write tests (required for event writes)</span>
     </div>
     <div class="check" style="margin-top:6px">
-      <span class="hint">Write tests are non-destructive: they write each object's <em>current value back to itself</em>.
-      Untick if you'd rather not write to this server at all (update features will then be reported as unverified).</span>
+      <span class="hint">Core update tests write an object's current value back to itself. Core subscription checks create temporary subscriptions.</span>
     </div>
 
     <div class="check" style="margin-top:10px">
@@ -168,7 +182,7 @@
     <a href="https://api.i3x.dev/v1/openapi.json" target="_blank" rel="noopener">OpenAPI definition</a> ·
     <a href="https://github.com/cesmii/i3X/blob/1.0/spec/UNDERSTANDING_RELATIONSHIPS.md" target="_blank" rel="noopener">Understanding Relationships</a>
     &nbsp;|&nbsp; Help for implementers: <a href="https://www.i3x.dev/sdk/category/server-developers" target="_blank" rel="noopener">i3X Server Developer SDK docs</a>
-    <br>Testing a private/internal server? <a href="https://github.com/cesmii/i3X/tree/1.0/conformance-tests">Download the suite</a> and run <code>npm start</code> to get this exact page
+    <br>Testing a private/internal server? <a href="https://github.com/john-maldonado/i3X/tree/feature/industrial-events/conformance-tests">Download the suite</a> and run <code>npm start</code> to get this page
     on your own network, or use the CLI: <code>node bin/i3x-test.js run &lt;endpoint&gt;</code>.
   </footer>
 </div>
@@ -211,7 +225,12 @@
     return { type: 'none' };
   }
 
-  const SYM = { pass: '✓', fail: '✗', warn: '⚠', skip: '–' };
+  $('profile').addEventListener('change', () =>
+    $('eventOptions').classList.toggle('hidden', $('profile').value === 'core'));
+  $('includeWrites').addEventListener('change', () => {
+    $('eventWrites').disabled = !$('includeWrites').checked;
+  });
+  const SYM = { pass: '✓', fail: '✗', warn: '⚠', skip: '–', omitted: '–', unverified: '?' };
 
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -238,7 +257,7 @@
     const el = $('test-' + e.id);
     if (!el) return;
     el.querySelector('.sym').outerHTML = '<span class="sym ' + e.status + '">' + (SYM[e.status] || '?') + '</span>';
-    if ((e.status === 'fail' || e.status === 'warn' || (e.status === 'skip' && e.message) ||
+    if ((['fail', 'warn', 'skip', 'omitted', 'unverified'].includes(e.status) ||
          (e.status === 'pass' && e.message && e.message.startsWith('Note:'))) && e.message) {
       const d = document.createElement('div');
       d.className = 'detail ' + e.status;
@@ -257,7 +276,20 @@
     return 'fail';
   }
 
-  function showVerdict(summary) {
+  function eventVerdict(p) {
+    if (!p) return '';
+    const c = p.counts;
+    const style = c.fail ? 'fail' : p.verdict === 'Portable checks passed' ? 'full' : 'partial';
+    const gaps = p.results.filter(r => r.status === 'unverified' || r.status === 'fail');
+    return '<section class="verdict ' + style + '"><h2>Industrial Events v' + esc(p.version) + ' — ' + esc(p.verdict) + '</h2>' +
+      '<p>' + c.pass + ' passed · ' + c.fail + ' failed · ' + c.omitted + ' omitted · ' + c.unverified + ' unverified</p>' +
+      (p.omittedCapabilities.length ? '<p>Omitted capabilities — ' + esc(p.omittedCapabilities.join(', ')) + '</p>' : '') +
+      (gaps.length ? '<ul>' + gaps.map(r => '<li>' + esc(r.id + ' ' + r.name + ' — ' + r.message) + '</li>').join('') + '</ul>' : '') +
+      '<details><summary>Additional evidence requiring backend tests</summary><ul>' +
+      p.backendEvidence.map(item => '<li>' + esc(item.message) + '</li>').join('') + '</ul></details></section>';
+  }
+
+  function showVerdict(summary, profiles) {
     const failures = (summary.mustFailures || []).concat(summary.mayFailures || []);
     let failuresHtml = '';
     if (failures.length) {
@@ -285,9 +317,9 @@
       '<div class="counts">' + (c.pass || 0) + ' passed · ' + (c.fail || 0) + ' failed · ' +
       (c.warn || 0) + ' warnings · ' + (c.skip || 0) + ' skipped</div>' +
       failuresHtml + warningsHtml + notes +
+      '</div>' + eventVerdict(profiles?.['industrial-events']) +
       '<div class="actions"><button class="ghost" id="dlBtn">Download JSON report</button>' +
-      '<button class="ghost" id="againBtn">Run again</button></div>' +
-      '</div>';
+      '<button class="ghost" id="againBtn">Run again</button></div>';
     $('dlBtn').addEventListener('click', () => {
       const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' });
       const a = document.createElement('a');
@@ -322,7 +354,11 @@
       insecure: $('insecure').checked
     };
 
-    let results = [];
+    if ($('profile').value === 'industrial-events') {
+      body.profile = 'industrial-events';
+      body.eventWrites = $('eventWrites').checked && body.includeWrites;
+      body.otherToken = $('otherToken').value;
+    }
     try {
       const res = await fetch('api/run', {
         method: 'POST',
@@ -353,20 +389,20 @@
             $('progressBar').style.width = ((e.index - 1) / e.total * 100) + '%';
           } else if (e.type === 'test:end') {
             finishTest(e);
-            results.push(e);
             $('progressBar').style.width = (e.index / e.total * 100) + '%';
           } else if (e.type === 'done') {
             $('progressBar').style.width = '100%';
-            $('progressLabel').textContent = 'Finished — ' + (e.summary.counts.pass || 0) + ' of ' +
-              (e.summary.counts.total || 0) + ' tests passed.';
+            $('progressLabel').textContent = 'Finished — ' + (e.summary.counts.total || 0) + ' core checks' +
+              (e.profiles ? ' and ' + e.profiles['industrial-events'].counts.total + ' event checks.' : '.');
             report = {
               generatedBy: 'i3x-test-suite',
               suite: suiteInfo ? { specVersion: suiteInfo.specVersion, build: suiteInfo.build } : undefined,
               endpoint,
               summary: e.summary,
-              results
+              results: e.results,
+              ...(e.profiles && { profiles: e.profiles })
             };
-            showVerdict(e.summary);
+            showVerdict(e.summary, e.profiles);
           }
         }
       }
