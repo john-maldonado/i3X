@@ -4,6 +4,8 @@ Target: unofficial extension draft 0.4.0. Not a CESMII certification suite. The 
 
 ## Run
 
+The fork's [conformance CLI and web UI](../README.md#industrial-events-v040-profile) run core 1.0 and a portable Industrial Events profile against the same endpoint. The Node profile and the Python suites below share the synthetic manufacturing fixtures. The Python contract tests additionally validate the OpenAPI schemas and examples.
+
 ```sh
 cd conformance-tests/industrial-events
 python -m venv .venv

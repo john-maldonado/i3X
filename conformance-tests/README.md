@@ -28,6 +28,29 @@ Testing a dev/test server with a **self-signed TLS certificate**? Pass `--insecu
 
 > ⚠️ `npx serve` is **not** this tool — that's an unrelated npm package that serves static files. Until this package is published to npm, always run it via `npm start` / `npm run mock` / `node bin/i3x-test.js …` from this folder.
 
+## Industrial Events v0.4.0 profile
+
+In this fork, select **Core i3X 1.0 + Industrial Events v0.4.0** in the local web UI or add the CLI profile below. The default run checks core 1.0. A combined run reports the core verdict and a separate verdict for 15 portable event scenarios.
+
+```bash
+node bin/i3x-test.js run https://staging.example.com/v1 --profile industrial-events --json report.json
+```
+
+Provision the synthetic type revisions, object hierarchy and mounted declarations from the [shared fixture](industrial-events/fixtures.json). The test accounts need access to the fixtures. Discovery and an unbounded historical query can run without event writes. On a disposable server, select **Run event write checks** or add `--event-writes` to test publication, snapshot pagination, subscriptions, acknowledgments, filtering, replay, resume and multiplexed SSE. Each scenario uses a fresh source and cleans up its own subscriptions. Published occurrences remain durable. The global `--no-writes` option overrides event write consent. The upstream core subscription checks still create temporary core subscriptions.
+
+For principal isolation checks, supply two distinct authenticated accounts with equivalent fixture access. The CLI accepts bearer credentials through `I3X_TEST_TOKEN` and `I3X_TEST_OTHER_TOKEN` in the environment. Explicit primary authentication takes precedence. The web UI accepts credentials entered for that run. Downloaded reports contain results and omit credentials.
+
+| Event verdict | Interpretation | Combined CLI exit |
+|---|---|---|
+| Portable checks passed | Every applicable portable scenario passed. Individual optional capabilities may be omitted. | 0 |
+| Partially verified | An applicable check needs a fixture, write access, two authenticated principals, or a supported advertisement. Each affected check gives the reason. | 2 |
+| Not advertised | The server omitted the entire optional extension from its capabilities. | 2 |
+| Checks failed | The advertisement or observed behavior violated a tested requirement. | 1 |
+
+A failing core verdict always yields exit 1. The JSON report keeps the core `summary` and `results` at the top level and stores the event verdict, per-check outcomes, omitted capabilities and outstanding backend evidence under `profiles["industrial-events"]`. Required delivery and history scenarios still need fixture injection when API publication is disabled. Those checks remain unverified.
+
+The portable profile covers the public wire interface. Restart durability, transaction ordering, schema administration, forced retention gaps, revocation and deployment-specific restrictions require controlled backend tests. The Python contract, live and provider suites supply complementary evidence. [Event conformance inventory](industrial-events/README.md)
+
 ## Compliance levels
 
 | Verdict | Meaning |
@@ -68,6 +91,8 @@ i3x-test run <endpoint> [options]
   --token <token>            Bearer token authentication
   --basic <user:pass>        HTTP Basic authentication
   --header "<Name: value>"   Custom header (e.g. API keys); repeatable
+  --profile industrial-events  Also check Industrial Events v0.4.0
+  --event-writes             Allow durable event fixtures and temporary event subscriptions
   --no-writes                Skip write tests even if update capabilities are declared
   --timeout <ms>             Timeout for all requests and stream operations (default 15000;
                              typical presets: 5000 🤩 / 15000 😃 / 30000 🙂 / 45000 😕)
@@ -77,7 +102,7 @@ i3x-test run <endpoint> [options]
   --quiet                    Print only failures and the final summary
 ```
 
-Exit code is `0` for any compliance/compatibility verdict and `1` for *Not Compliant*, so the CLI drops straight into CI pipelines:
+For a core-only run the exit code is `0` for any compliance/compatibility verdict and `1` for *Not Compliant* or *Error*.
 
 ```bash
 i3x-test run https://staging.example.com/v1 --token "$I3X_TOKEN" --json report.json

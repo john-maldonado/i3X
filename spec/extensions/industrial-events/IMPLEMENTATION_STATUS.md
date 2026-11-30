@@ -224,3 +224,21 @@ Before upgrading an existing installation, restore a backup to staging, export
 the revision map for producers/consumers, and coordinate client and server cutover.
 Migration 005 changes the event wire representation while both revisions advertise
 `0.4.0`. There are no new normative decisions requested from the owner.
+
+## Combined conformance runner, build 7
+
+- [x] Added an opt-in Industrial Events v0.4.0 profile to the fork's core CLI, web UI and downloadable JSON report.
+- [x] Verified separate outcomes for an absent extension, an omitted capability, a failed requirement and an applicable check lacking credentials, writes or fixture injection.
+- [x] Exercised the profile through the CLI and web service on a disposable PostgreSQL 16.16 fixture over trusted HTTPS. The two fixture principals had uniform authenticated access.
+
+| Run | Passed | Failed | Omitted or skipped | Unverified |
+|---|---:|---:|---:|---:|
+| Core i3X 1.0 in the final two-principal CLI run | 57 | 0 | 3 | 0 |
+| Portable event profile with event writes and two principals | 15 | 0 | 0 | 0 |
+| Portable event profile with event writes and one principal | 13 | 0 | 0 | 2 |
+| Portable event profile with event writes disabled | 4 | 0 | 0 | 11 |
+| Independent Python OpenAPI/contract and live event suites | 95 | 0 | 0 | 0 |
+
+The final core verdict was **1.0 Compatible**, with zero advisory warnings. The Python run issued one warning. All eight existing mock scenarios and six profile regression tests passed. Edge exercised the profile selector, both verdicts, JSON download and rerun against the bundled core-only mock. The combined web run against the event server produced 60 core and 15 event results.
+
+**Portable checks passed** describes behavior observable through the API under the selected fixture. The report lists transaction ordering, restart durability, catalog administration, retention and authorization revocation as separate backend evidence. Their earlier provider-level results are recorded above. [Runner instructions](../../../conformance-tests/README.md#industrial-events-v040-profile)
