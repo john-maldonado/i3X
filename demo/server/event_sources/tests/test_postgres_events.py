@@ -90,6 +90,28 @@ def test_catalog_discovery_and_inherited_declaration(provider):
     assert declarations[0]["inheritedFrom"] == "machine-alarm-template"
 
 
+def test_inherited_declaration_is_discoverable_from_instance_identity(provider):
+    with psycopg.connect(DATABASE_URL, autocommit=True) as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "UPDATE i3x_events.declaration SET references_json = '[]'::jsonb "
+                "WHERE element_id = 'pump-101-machine-alarm'"
+            )
+
+    declarations = call(
+        provider.list_event_declarations(
+            filters={"relatedElementId": "pump-101"},
+            principal_id="integration",
+            scope_id="all",
+        )
+    )
+
+    assert [item["elementId"] for item in declarations] == [
+        "pump-101-machine-alarm"
+    ]
+    assert declarations[0]["instanceElementId"] == "pump-101"
+
+
 def test_durable_idempotent_publication_and_retrieval(provider):
     request = event(declaration_id="demo-batch-completed")
     first = call(

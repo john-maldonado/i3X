@@ -137,6 +137,18 @@ class PostgresEventProvider(I3XEventProvider):
                             "Industrial event database migration 003_subscriptions.sql has not been applied"
                         )
                     cursor.execute(
+                        "SELECT to_regclass('i3x_events.declaration_references_gin')::text, "
+                        "to_regclass('i3x_events.declaration_instance_element')::text"
+                    )
+                    declaration_indexes = cursor.fetchone()
+                    if declaration_indexes is None or any(
+                        relation is None for relation in declaration_indexes
+                    ):
+                        raise EventProviderConfigurationError(
+                            "Industrial event database migration "
+                            "004_declaration_discovery.sql has not been applied"
+                        )
+                    cursor.execute(
                         "SELECT stream_id::text FROM i3x_events.stream_head WHERE singleton = true"
                     )
                     stream = cursor.fetchone()
@@ -302,8 +314,20 @@ class PostgresEventProvider(I3XEventProvider):
                 clauses.append(f"{column} = %s")
                 parameters.append(filters[name])
         if filters.get("relatedElementId") is not None:
-            clauses.append("d.references_json @> %s")
-            parameters.append(Jsonb([{"targetElementId": filters["relatedElementId"]}]))
+            related_element_id = filters["relatedElementId"]
+            # Effective inherited declarations are mounted at their instance even
+            # when a catalog omits the redundant DeclaredAt reference. Explicit
+            # associations remain independently discoverable, including multiple
+            # contexts for the same stable declaration identity.
+            clauses.append(
+                "(d.instance_element_id = %s OR d.references_json @> %s)"
+            )
+            parameters.extend(
+                [
+                    related_element_id,
+                    Jsonb([{"targetElementId": related_element_id}]),
+                ]
+            )
         where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
         sql = (
             "SELECT d.element_id, d.display_name, d.event_type_id, d.status, "

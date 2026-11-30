@@ -172,7 +172,7 @@ provider authorization boundaries are explicit in tests. It is not authenticatio
 production event endpoints require integration with a real host authentication and
 authorization adapter before production deployment.
 
-For a disposable volume created before migrations 002 or 003 were added, apply each
+For a disposable volume created before migrations 002, 003, or 004 were added, apply each
 missing migration once, in order, before starting the provider:
 
 ```powershell
@@ -182,6 +182,9 @@ docker compose -f demo/server/event_sources/postgres/compose.yaml exec -T postgr
 docker compose -f demo/server/event_sources/postgres/compose.yaml exec -T postgres `
   psql -U i3x_events -d i3x_events -v ON_ERROR_STOP=1 `
   -f /docker-entrypoint-initdb.d/003_subscriptions.sql
+docker compose -f demo/server/event_sources/postgres/compose.yaml exec -T postgres `
+  psql -U i3x_events -d i3x_events -v ON_ERROR_STOP=1 `
+  -f /docker-entrypoint-initdb.d/004_declaration_discovery.sql
 ```
 
 `events.provider.config.snapshot_ttl_seconds` controls historical token lifetime and

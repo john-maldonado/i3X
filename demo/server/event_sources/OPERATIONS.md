@@ -28,6 +28,8 @@ code that requires them:
 2. `002_query_tokens.sql` — opaque cursor registry and deterministic history indexes.
 3. `003_subscriptions.sql` — durable registration cursors, replay guards, retirement
    evidence, and fair dispatch state.
+4. `004_declaration_discovery.sql` — indexed object-centric declaration lookup for
+   explicit associations and inherited instance declarations.
 
 Take a consistent database backup before migration. Migrations are additive and do
 not include destructive down scripts. Verify startup health, `/info`, a publish/get
