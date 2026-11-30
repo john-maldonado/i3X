@@ -5,7 +5,7 @@
       "namespaceUri": "urn:i3x:conformance",
       "sourceTypeId": "BatchCompleted",
       "displayName": "Batch Completed",
-      "version": "1.0.0",
+      "version": 1,
       "schema": {
         "type": "object",
         "properties": {
@@ -28,7 +28,7 @@
       "namespaceUri": "urn:i3x:conformance",
       "sourceTypeId": "BatchCompleted",
       "displayName": "Batch Completed",
-      "version": "2.0.0",
+      "version": 2,
       "schema": {
         "type": "object",
         "properties": {
@@ -74,8 +74,8 @@
         "displayName": "template",
         "eventTypeId": "conformance.BatchCompleted",
         "supportedVersions": [
-          "1.0.0",
-          "2.0.0"
+          1,
+          2
         ],
         "status": "active",
         "templateForTypeElementId": "conformance.mount.MixerType"
@@ -85,8 +85,8 @@
         "displayName": "mixer1-completed",
         "eventTypeId": "conformance.BatchCompleted",
         "supportedVersions": [
-          "1.0.0",
-          "2.0.0"
+          1,
+          2
         ],
         "status": "active",
         "instanceElementId": "conformance.mount.mixer1",
@@ -103,8 +103,8 @@
         "displayName": "mixer2-completed",
         "eventTypeId": "conformance.BatchCompleted",
         "supportedVersions": [
-          "1.0.0",
-          "2.0.0"
+          1,
+          2
         ],
         "status": "active",
         "instanceElementId": "conformance.mount.mixer2",
@@ -121,8 +121,8 @@
         "displayName": "shared",
         "eventTypeId": "conformance.BatchCompleted",
         "supportedVersions": [
-          "1.0.0",
-          "2.0.0"
+          1,
+          2
         ],
         "status": "active",
         "references": [
@@ -141,8 +141,8 @@
         "displayName": "cell-completed",
         "eventTypeId": "conformance.BatchCompleted",
         "supportedVersions": [
-          "1.0.0",
-          "2.0.0"
+          1,
+          2
         ],
         "status": "active",
         "references": [
@@ -157,8 +157,8 @@
         "displayName": "standalone",
         "eventTypeId": "conformance.BatchCompleted",
         "supportedVersions": [
-          "1.0.0",
-          "2.0.0"
+          1,
+          2
         ],
         "status": "active"
       },
@@ -167,8 +167,8 @@
         "displayName": "retired",
         "eventTypeId": "conformance.BatchCompleted",
         "supportedVersions": [
-          "1.0.0",
-          "2.0.0"
+          1,
+          2
         ],
         "status": "retired",
         "references": [
