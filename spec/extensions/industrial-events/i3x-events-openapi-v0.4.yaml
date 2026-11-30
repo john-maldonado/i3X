@@ -118,9 +118,15 @@ paths:
   /eventdeclarations:
     get:
       operationId: listEventDeclarations
-      description: Discover standalone, related, template, and effective inherited
-        declarations. Retired declarations are included unless filtered; authorization
-        applies.
+      description: >-
+        Discover standalone, mounted, template, and effective inherited declarations.
+        Servers advertising declarations support MUST implement object-centric lookup
+        through relatedElementId and type-template lookup through templateForTypeElementId.
+        Selectors combine with AND. Return each canonical declaration at most once.
+        Mounts are contextual relationships, not object composition. Retired declarations
+        are included unless filtered; authorization applies to declarations and exposed
+        contextual associations. No authorized matches returns an empty result array.
+        See RFC section 2.1.
       responses:
         '200':
           description: Success
@@ -209,12 +215,18 @@ paths:
       - name: relatedElementId
         in: query
         required: false
+        description: >-
+          Exact object instance element ID. Return all authorized declarations directly
+          mounted here via DeclaredAt, including effective inherited declarations before
+          any events occur. Exclude standalone declarations, type templates, and mounts
+          only on ancestors or descendants. No global catalog download is required.
         schema:
           type: string
           minLength: 1
       - name: templateForTypeElementId
         in: query
         required: false
+        description: Exact object type element ID. Return templates declared for this type, not effective instance declarations.
         schema:
           type: string
           minLength: 1
@@ -226,11 +238,13 @@ paths:
           minLength: 1
       - name: declarationId
         in: query
+        description: Exact canonical declaration ID, identical across all mounts and the global catalog.
         schema:
           type: string
           minLength: 1
       - name: status
         in: query
+        description: Filter active or retired declarations. Omitted includes both, subject to authorization and retention.
         schema:
           enum:
           - active
@@ -1353,11 +1367,16 @@ components:
       - supportedVersions
       - status
       additionalProperties: false
-      description: Independent declaration, optionally related to zero or more objects;
-        type templates use templateForTypeElementId and effective instance declarations
-        use inheritedFrom and instanceElementId. Stable across event schema changes.
-        Retired declarations remain discoverable while referenced by retained events,
-        subject to authorization.
+      description: >-
+        Independent declaration, optionally mounted at zero or more object instances
+        using DeclaredAt references. The inverse HasEventDeclaration is discoverable
+        through the relatedElementId selector; these edges are not composition.
+        A template uses templateForTypeElementId. An effective inherited declaration
+        MUST use inheritedFrom and instanceElementId and include a DeclaredAt reference
+        to that instance, subject to authorization. The same elementId is returned
+        across mounts and the global catalog, stable across event schema and mount
+        changes. Retired declarations remain discoverable while referenced by retained
+        events, subject to authorization. See RFC section 2.1.
     Reference:
       type: object
       properties:
@@ -1745,6 +1764,7 @@ components:
           minLength: 1
         declarations:
           type: boolean
+          description: If true, declaration catalog and object-centric discovery per RFC section 2.1 are required.
         publish:
           type: boolean
         payloadFilter:

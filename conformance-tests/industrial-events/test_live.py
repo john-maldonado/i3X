@@ -147,3 +147,58 @@ def test_cursor_filter_compatibility(api):
     k2,rs2=api.create(reg(equivalent,start)); assert rs2[0]['registrationId']
     bad=api.post('/eventsubscriptions/register',{**k2,'registration':reg(api.filter(eventTypeIds=[]),start)},409)
     assert bad['responseDetail']['code']=='CURSOR_FILTER_MISMATCH'
+
+
+# Hierarchy fixture provisioning is backend-specific; IDs below are synthetic.
+MOUNT = json.loads(Path(__file__).with_name('fixtures.json').read_text())['hierarchyMounting']
+MP = 'conformance.mount.'
+
+
+def mount_results(api, **selectors):
+    rows = api.call('GET', '/eventdeclarations', params=selectors)
+    ids = [row['elementId'] for row in rows]
+    assert len(ids) == len(set(ids)), 'duplicate declaration identity'
+    return {row['elementId']: row for row in rows}
+
+
+def test_declaration_mount_discovery(api):
+    api.need('declarations')
+    catalog = mount_results(api)
+    expected = {row['elementId'] for row in MOUNT['declarations']}
+    assert expected <= catalog.keys(), 'provision hierarchyMounting fixtures before testing'
+    m1 = mount_results(api, relatedElementId=MP+'mixer1')
+    m2 = mount_results(api, relatedElementId=MP+'mixer2')
+    cell = mount_results(api, relatedElementId=MP+'cell')
+    assert set(m1) & expected == {MP+'mixer1-completed', MP+'shared', MP+'retired'}
+    assert set(m2) & expected == {MP+'mixer2-completed', MP+'shared'}
+    assert set(cell) & expected == {MP+'cell-completed'}
+    assert m1[MP+'shared'] == m2[MP+'shared'] == catalog[MP+'shared']
+    for result, instance in [(m1, 'mixer1'), (m2, 'mixer2')]:
+        declaration = result[MP+instance+'-completed']
+        assert declaration['instanceElementId'] == MP+instance
+        assert declaration['inheritedFrom'] == MP+'template'
+        assert {'relationshipTypeElementId':'DeclaredAt','targetElementId':MP+instance} in declaration['references']
+        assert declaration == catalog[declaration['elementId']]
+    templates = mount_results(api, templateForTypeElementId=MOUNT['objectTypeId'])
+    assert set(templates) & expected == {MP+'template'}
+    active = mount_results(api, relatedElementId=MP+'mixer1', status='active')
+    assert MP+'retired' not in active
+    exact = mount_results(api, relatedElementId=MP+'mixer1', declarationId=MP+'shared')
+    assert set(exact) == {MP+'shared'}
+    assert not mount_results(api, relatedElementId=MP+'cell', declarationId=MP+'shared')
+
+
+def test_mounted_declaration_consumption(api):
+    api.need('declarations', 'publish')
+    declaration = mount_results(api, relatedElementId=MP+'mixer1')[MP+'shared']
+    f = api.filter(declarationIds=[declaration['elementId']])
+    k, rs = api.create(reg(f))
+    event = {**api.event(), 'declarationId':declaration['elementId']}
+    unrelated = api.event()
+    api.publish(event)
+    api.publish(unrelated)
+    received = api.wait(k, rs[0]['registrationId'], [event['eventId']])
+    assert unrelated['eventId'] not in received
+    page = api.query(filter=f)
+    assert [e['eventId'] for e in page['events']] == [event['eventId']]
+    api.ack(k, [ack(received[event['eventId']])])

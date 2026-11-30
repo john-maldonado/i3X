@@ -36,10 +36,14 @@ Use a trusted TLS certificate (or configure the requests CA bundle). The test su
 | Publication | Optional | Duplicate acceptance, conflicting identity, schema rejection, retrieval | Crash/restart after durable acceptance, response-loss retry, retirement |
 | Replay/resume | Optional | Replay from recordedAt and resume after deletion | Replay-to-live under load, cursor scope mismatch, expiration and explicit earliest available fallback |
 | Payload filtering | Optional | History/subscription predicate parity | Missing fields, all operators and operand validation |
-| Declarations | Optional | Wire schemas only | Standalone, multiple contexts, stable inherited identity, declaration/version mismatch, retirement |
+| Declarations | Optional (mount lookup mandatory if advertised) | Mount discovery, templates, stable identity across mounts, status selection, history and subscription by declaration ID | Restart/schema-change identity, authorization, declaration/version mismatch, retirement mutation |
 | SSE | Optional | Wire schema only | Reconnect and redelivery, live register/unregister, ACK while streaming, gap frame, concurrent delivery conflict |
 | Authorization | Core | Not automated | Two-principal isolation, revocation during delivery, cross-scope cursor, redaction |
 | Core compatibility | Core integration | Guide comparison only | Run upstream i3X 1.0 conformance suite on integrated server |
+
+## Hierarchy mounting fixtures
+
+For a declaration-capable server, provision the synthetic `hierarchyMounting` manifest in `fixtures.json` in addition to the event types. Map the object type, cell and two mixer objects into the server's ordinary object model; provision the template, multi-mounted declaration, standalone declaration and retired declaration, and materialize the two effective inherited declarations with the specified stable identities. The fixture is a provisioning manifest, not an API request schema. If the provider generates effective IDs internally, configure an equivalent fixture or adapt the harness mapping without weakening its assertions. The test principal must be authorized for all fixture associations, and the retired declaration must remain discoverable (seed a retained occurrence if necessary). The discovery test requires no published occurrences for active declarations; the consumption test requires publication. A missing fixture on a server advertising declarations is a setup failure, not a capability skip.
 
 ## Release gate
 
@@ -51,4 +55,4 @@ All six approved recommendations are now incorporated: client-assigned registrat
 
 ## Recorded local run
 
-58 offline checks passed; 11 skipped (10 live tests without a configured server and formal OpenAPI validation dependency unavailable). No live server tested.
+Prior to the hierarchy-mount amendment: 58 offline checks passed; 11 skipped (10 live tests without a configured server and formal OpenAPI validation dependency unavailable). The amendment adds two offline and two live tests; rerun to establish the new baseline. No live server tested.

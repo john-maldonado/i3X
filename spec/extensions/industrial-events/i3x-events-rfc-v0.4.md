@@ -6,13 +6,47 @@ Companion contract: `i3x-events-openapi-v0.4.yaml`. MUST, SHOULD and MAY express
 
 ## 1. Scope and design decisions
 
-Expose discrete industrial occurrences through a transport-independent HTTP/JSON API. Events are not mutable object values. The service abstracts a Kafka, NATS JetStream, database or equivalent backend; it does not standardize broker internals or perform complex event processing. Existing i3X clients remain unaffected. Event types are siblings of object types; both reuse namespaces and schema conventions. Association with the address space is optional. Events need not appear in ordinary object browsing.
+Expose discrete industrial occurrences through a transport-independent HTTP/JSON API. Events are not mutable object values. The service abstracts a Kafka, NATS JetStream, database or equivalent backend; it does not standardize broker internals or perform complex event processing. Existing i3X clients remain unaffected. Event types are siblings of object types; both reuse namespaces and schema conventions. Association with the address space is optional. Historical event occurrences need not appear in ordinary object browsing. Event declarations are distinct from occurrences: where a declaration has a contextual association, declaration-capable servers MUST support object-centric discovery as defined in section 2.1.
 
 ## 2. Information model
 
 - EventType: stable elementId, namespaceUri, sourceTypeId, displayName, mandatory immutable version and effective JSON Schema (draft 2020-12). Optional baseType pins a specific parent version. Abstract types cannot be published. Single inheritance only; cycles prohibited. Derived payload schema MUST enforce all ancestor constraints, e.g. using allOf. Effective schema MUST be self-contained or resolve references from accessible immutable definitions. Servers retain schemas as long as occurrences reference them. Breaking changes use a new major version; clients may select all versions or pin versions.
 - EventDeclaration: independently identifiable optional contract for an expected event type, not a producer, component or guarantee of an occurrence. It MAY stand alone or have zero or more typed associations to objects, using the proposed inverse pair HasEventDeclaration / DeclaredAt. Associations do not affect object value schemas or ordinary composition. A declaration refers to the stable event type identifier, not a version, and advertises currently supported versions. Each event occurrence pins its exact schema version in the envelope. Omitted version filters accept future versions; consumers may explicitly pin versions. Object type templates yield effective declarations with stable, distinct per-instance IDs and inheritedFrom references; no overrides in this draft. Retiring a declaration prevents new publication to it, but preserves historical interpretation and active registrations; identical retries of accepted events remain idempotent. Do not reuse retired identifiers for different declarations. Retained occurrences and their referenced schemas and declaration identities remain resolvable subject to authorization.
 - Event: immutable occurrence with a server-wide unique eventId, type reference, source (opaque producer identifier), occurredAt, server-assigned recordedAt and typed payload. Optional declarationId, references to existing objects, correlationId and causationId. No mandatory hierarchy membership. Context may reside wholly in the payload. A declaration reference, when supplied, MUST resolve and match the occurrence type and one currently supported version at acceptance. References do not imply containment. Retain event data independently of object deletion. Strict relationship cardinality constraints are deferred; payload schemas may constrain contextual fields.
+
+### 2.1 Hierarchy mounting and object-centric discovery
+
+A mount is a contextual relationship between an independently identifiable EventDeclaration and an existing object instance. It is not containment, composition, a copy of a declaration, or a new occurrence. A declaration MAY have no mounts or multiple mounts. An object MAY have zero or more declarations. These associations can identify a site, area, cell, equipment instance, or any other object instance; they do not identify the publisher.
+
+For interoperability, servers advertising `capabilities.events.declarations=true` MUST support the following discovery behavior using the existing extension endpoint. The relationship pair for this extension is `HasEventDeclaration` (object to declaration) and `DeclaredAt` (declaration to object). These names identify the proposed extension relationships, not existing core i3X relationship types. The declaration's `references` exposes its authorized `DeclaredAt` edges using target object element IDs. The inverse is discoverable through the following filter; no change to the core object relationship endpoint or ObjectInstance schema is required.
+
+- `GET /eventdeclarations?relatedElementId={objectElementId}` MUST return all authorized declarations directly mounted at that exact object, including effective inherited declarations. It MUST NOT return unrelated standalone declarations, type templates, or declarations mounted only on ancestors or descendants. Clients MUST NOT have to fetch the global declaration catalog to discover these mounts.
+- Each effective inherited declaration MUST have a stable, distinct `elementId`, its `inheritedFrom` template ID, its `instanceElementId`, and a `DeclaredAt` reference to that instance. It MUST be discoverable before any occurrence has been published. A declaration inherited through an object type hierarchy is subject to the same rules. A template is not itself a mount at every instance.
+- `GET /eventdeclarations?templateForTypeElementId={objectTypeElementId}` MUST discover authorized templates declared for that exact object type, not effective instances. Clients may navigate object type inheritance separately.
+- `GET /eventdeclarations?declarationId={declarationId}` MUST select the same canonical declaration identity returned by either the global catalog or any mount. A mounted declaration remains a single catalog entity even when associated with multiple objects. Results MUST NOT duplicate a declaration within one response. Discovery selectors combine with AND; `status=active` excludes retired declarations. Without a status selector, retired declarations remain discoverable subject to authorization and the retention rules in section 2.
+- Discovery MUST enforce authorization for both the declaration and the exposed contextual associations. A filtered response MUST NOT disclose unauthorized objects or declarations. No authorized matches returns an empty result array; an implementation MAY return a nondisclosing authorization error for an inaccessible selector.
+- The declaration ID, not the tree path or associated object ID, is the event stream selection identity. A client MAY use `{"filter":{"declarationIds":["mixer01-batch-completed"]}}` in historical queries and event registration requests. Moving or adding a mount MUST NOT change that declaration's identity or change existing declaration-ID subscriptions. Historical related-object filters retain acceptance-time association semantics (section 4). Mount discovery reflects the current model.
+
+#### Client presentation guidance (non-normative for API conformance)
+
+Hierarchical explorer clients SHOULD show authorized mounted declarations alongside associated object instances, for example:
+
+```text
+Hierarchy
+  Production Cell
+    Mixer 1
+      Event Declarations
+        Batch Completed
+    Mixer 2
+      Event Declarations
+        Batch Completed
+Events
+  Declarations
+    Batch Completed (Mixer 1)
+    Batch Completed (Mixer 2)
+```
+
+The group label and tree layout are illustrative, not mandated. The same declaration may appear at several mounts and in the global catalog; each view SHOULD resolve to the same declaration details, supported versions, history query and subscription actions. Clients SHOULD use the declaration ID for those actions, not infer an event filter from the display path. Show templates with object type definitions and effective declarations with object instances. Clients SHOULD NOT automatically add historical event occurrences as ordinary object children; expose history on demand from the declaration. Clients MAY show retired declarations separately or omit them from active browsing while allowing authorized historical access. Standalone declarations remain discoverable in the global catalog. Mounts do not alter object composition, value retrieval, or normal object hierarchy traversal.
 
 Example publish request:
 
@@ -47,6 +81,8 @@ All paths relative to /v1. Use i3X success/result envelope and responseDetail pr
 | POST | /eventsubscriptions/sync | Baseline |
 | POST | /eventsubscriptions/stream | Optional |
 | POST | /eventsubscriptions/delete | Baseline |
+
+Object-centric declaration discovery in section 2.1 is mandatory within the optional declarations capability; it is not a separate capability.
 
 GET /info extends capabilities with an events object (see Capabilities schema). Its absence means unsupported. Baseline includes live sync, type discovery, history and individual retrieval; optional flags advertise declarations, publication, payload predicates, replay, resume and SSE. Retention policy and configuration are infrastructure concerns and are not advertised by this extension. Subscription expiration is implementation-defined; expiresAt MAY be provided. Unsupported features return 501. No core endpoints are redefined.
 
@@ -144,10 +180,11 @@ Additional implementation-specific codes MAY be defined; clients MUST tolerate u
 - Retire equipment and declaration; preserve retained events, reject new publication and continue existing registration delivery of retained data.
 - Disconnect, reconnect, expire subscription and resume from saved cursor; test reject and explicit earliest-available recovery independently.
 - Verify standalone and multiple-context declarations, inherited stable IDs and authorization, including changes while streaming.
+- Verify exact object-centric lookup, template-only lookup, stable identity across mounts and catalog, no duplicate rows or implicit descendant expansion, discovery before publication, active/retired selection, and query/subscription by mounted declaration ID (section 2.1).
 
 ## 10. Open decisions and limitations
 
-This is an unofficial working contract. Provisional implementation choices not yet explicitly approved: separate acknowledge endpoint, registration-specific batch/error envelope and SSE gap frame, atomic acknowledgment arrays, immutable acceptance-time declaration context for historical filters, single inheritance, no declaration overrides, and one concurrent delivery operation per subscription. Relationship names are provisional. Catalog pagination, external references, strict relationship cardinality, subscription-create retry idempotency, and CloudEvents mapping need further design. The YAML describes extension endpoints only, not a merged or validated core i3X spec. No implementation-level conformance, SDK generation or compatibility testing has been performed.
+This is an unofficial working contract. Provisional implementation choices not yet explicitly approved: separate acknowledge endpoint, registration-specific batch/error envelope and SSE gap frame, atomic acknowledgment arrays, immutable acceptance-time declaration context for historical filters, single inheritance, no declaration overrides, and one concurrent delivery operation per subscription. The extension relationship pair HasEventDeclaration / DeclaredAt is defined for draft interoperability; final standard naming remains subject to working-group review. Catalog pagination, external references, strict relationship cardinality, subscription-create retry idempotency, and CloudEvents mapping need further design. The YAML describes extension endpoints only, not a merged or validated core i3X spec. No implementation-level conformance, SDK generation or compatibility testing has been performed.
 
 ## 11. Revision 0.4 acceptance additions
 
@@ -157,6 +194,10 @@ This is an unofficial working contract. Provisional implementation choices not y
 - Verify durable publication retries during the retained/tombstone window and never intentionally reuse IDs after expiry.
 - Verify SSE checkpoint frames advance only after earlier matching deliveries are handled; no synthetic event and no implicit ack.
 - Verify stable machine-readable errors for all defined failures, including optional feature absence.
+
+## 12. Hierarchy mounting clarification (2026-11-30)
+
+This amendment clarifies existing v0.4 fields and endpoint selectors without adding a new endpoint or changing the API schema shape. Object-centric declaration discovery is mandatory when the optional declarations capability is advertised. Client hierarchy rendering is recommended, not an API conformance requirement. See section 2.1.
 
 ## References
 

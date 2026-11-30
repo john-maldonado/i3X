@@ -1,6 +1,183 @@
 {
   "eventTypes": [
-    {"elementId":"conformance.BatchCompleted","namespaceUri":"urn:i3x:conformance","sourceTypeId":"BatchCompleted","displayName":"Batch Completed","version":"1.0.0","schema":{"type":"object","properties":{"batchNumber":{"type":"integer"},"actualWeightLb":{"type":"number"}},"required":["batchNumber","actualWeightLb"],"additionalProperties":false}},
-    {"elementId":"conformance.BatchCompleted","namespaceUri":"urn:i3x:conformance","sourceTypeId":"BatchCompleted","displayName":"Batch Completed","version":"2.0.0","schema":{"type":"object","properties":{"batchNumber":{"type":"integer"},"actualWeightLb":{"type":"number"},"disposition":{"type":"string"}},"required":["batchNumber","actualWeightLb","disposition"],"additionalProperties":false}}
-  ]
+    {
+      "elementId": "conformance.BatchCompleted",
+      "namespaceUri": "urn:i3x:conformance",
+      "sourceTypeId": "BatchCompleted",
+      "displayName": "Batch Completed",
+      "version": "1.0.0",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "batchNumber": {
+            "type": "integer"
+          },
+          "actualWeightLb": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "batchNumber",
+          "actualWeightLb"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "elementId": "conformance.BatchCompleted",
+      "namespaceUri": "urn:i3x:conformance",
+      "sourceTypeId": "BatchCompleted",
+      "displayName": "Batch Completed",
+      "version": "2.0.0",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "batchNumber": {
+            "type": "integer"
+          },
+          "actualWeightLb": {
+            "type": "number"
+          },
+          "disposition": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "batchNumber",
+          "actualWeightLb",
+          "disposition"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "hierarchyMounting": {
+    "objectTypeId": "conformance.mount.MixerType",
+    "objects": [
+      {
+        "elementId": "conformance.mount.cell"
+      },
+      {
+        "elementId": "conformance.mount.mixer1",
+        "typeElementId": "conformance.mount.MixerType",
+        "parentElementId": "conformance.mount.cell"
+      },
+      {
+        "elementId": "conformance.mount.mixer2",
+        "typeElementId": "conformance.mount.MixerType",
+        "parentElementId": "conformance.mount.cell"
+      }
+    ],
+    "declarations": [
+      {
+        "elementId": "conformance.mount.template",
+        "displayName": "template",
+        "eventTypeId": "conformance.BatchCompleted",
+        "supportedVersions": [
+          "1.0.0",
+          "2.0.0"
+        ],
+        "status": "active",
+        "templateForTypeElementId": "conformance.mount.MixerType"
+      },
+      {
+        "elementId": "conformance.mount.mixer1-completed",
+        "displayName": "mixer1-completed",
+        "eventTypeId": "conformance.BatchCompleted",
+        "supportedVersions": [
+          "1.0.0",
+          "2.0.0"
+        ],
+        "status": "active",
+        "instanceElementId": "conformance.mount.mixer1",
+        "inheritedFrom": "conformance.mount.template",
+        "references": [
+          {
+            "relationshipTypeElementId": "DeclaredAt",
+            "targetElementId": "conformance.mount.mixer1"
+          }
+        ]
+      },
+      {
+        "elementId": "conformance.mount.mixer2-completed",
+        "displayName": "mixer2-completed",
+        "eventTypeId": "conformance.BatchCompleted",
+        "supportedVersions": [
+          "1.0.0",
+          "2.0.0"
+        ],
+        "status": "active",
+        "instanceElementId": "conformance.mount.mixer2",
+        "inheritedFrom": "conformance.mount.template",
+        "references": [
+          {
+            "relationshipTypeElementId": "DeclaredAt",
+            "targetElementId": "conformance.mount.mixer2"
+          }
+        ]
+      },
+      {
+        "elementId": "conformance.mount.shared",
+        "displayName": "shared",
+        "eventTypeId": "conformance.BatchCompleted",
+        "supportedVersions": [
+          "1.0.0",
+          "2.0.0"
+        ],
+        "status": "active",
+        "references": [
+          {
+            "relationshipTypeElementId": "DeclaredAt",
+            "targetElementId": "conformance.mount.mixer1"
+          },
+          {
+            "relationshipTypeElementId": "DeclaredAt",
+            "targetElementId": "conformance.mount.mixer2"
+          }
+        ]
+      },
+      {
+        "elementId": "conformance.mount.cell-completed",
+        "displayName": "cell-completed",
+        "eventTypeId": "conformance.BatchCompleted",
+        "supportedVersions": [
+          "1.0.0",
+          "2.0.0"
+        ],
+        "status": "active",
+        "references": [
+          {
+            "relationshipTypeElementId": "DeclaredAt",
+            "targetElementId": "conformance.mount.cell"
+          }
+        ]
+      },
+      {
+        "elementId": "conformance.mount.standalone",
+        "displayName": "standalone",
+        "eventTypeId": "conformance.BatchCompleted",
+        "supportedVersions": [
+          "1.0.0",
+          "2.0.0"
+        ],
+        "status": "active"
+      },
+      {
+        "elementId": "conformance.mount.retired",
+        "displayName": "retired",
+        "eventTypeId": "conformance.BatchCompleted",
+        "supportedVersions": [
+          "1.0.0",
+          "2.0.0"
+        ],
+        "status": "retired",
+        "references": [
+          {
+            "relationshipTypeElementId": "DeclaredAt",
+            "targetElementId": "conformance.mount.mixer1"
+          }
+        ]
+      }
+    ]
+  }
 }

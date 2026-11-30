@@ -1,5 +1,7 @@
 # i3X Events reference implementation — architecture and build handoff
 
+> Hierarchy mounting clarification: see [RFC section 2.1](../../../spec/extensions/industrial-events/i3x-events-rfc-v0.4.md#21-hierarchy-mounting-and-object-centric-discovery). A declaration-capable provider must support exact object-centric discovery, including effective inherited declarations, without a global catalog scan by the client. Keep declaration identity separate from tree paths and object composition.
+
 **Baseline:** unofficial RFC/OpenAPI v0.4.0. **Status:** design + proposed SQL migration + executable in-memory semantic checks; not an HTTP server, not conformance-tested. No changes to the v0.4 wire contract. Python 3.12+, FastAPI, psycopg 3, PostgreSQL 16+, JSON Schema 2020-12, pytest and Docker Compose are provisional implementation choices.
 
 ## 1. Components and storage boundaries
