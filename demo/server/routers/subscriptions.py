@@ -18,11 +18,12 @@ from models import (
     ListSubscriptionsRequest,
     CreateSubscriptionResponse,
     SuccessResponse,
+    ErrorResponse,
     BulkResponse,
     SyncBatch,
     SubscriptionDetail,
 )
-from .utils import getSubscriptionValue, success_response, bulk_response, get_data_source, BASE_ERROR_RESPONSES, NOT_FOUND_RESPONSE
+from .utils import capability_enabled, getSubscriptionValue, success_response, bulk_response, get_data_source, BASE_ERROR_RESPONSES, NOT_FOUND_RESPONSE
 
 PARTIAL_CONTENT_DESCRIPTION = "Some updates were dropped from the subscription queue due to overflow. See the `detail` field in the response body."
 
@@ -163,10 +164,12 @@ def unregister_objects(request: Request, req: UnregisterMonitoredItemsRequest):
     "/subscriptions/stream",
     summary="Stream Values (SSE)",
     operation_id="streamSubscription",
-    responses={**NOT_FOUND_RESPONSE, **BASE_ERROR_RESPONSES},
+    responses={**NOT_FOUND_RESPONSE, **BASE_ERROR_RESPONSES, 501: {"model": ErrorResponse, "description": "Core subscription streaming is disabled"}},
 )
 async def stream_subscription(request: Request, req: StreamRequest):
     """Open a Server-Sent Events (SSE) stream. subscriptionId is passed in the request body."""
+    if not capability_enabled(request.app.state.capabilities_config, "subscribe", "stream", True):
+        raise HTTPException(status_code=501, detail="Core subscription streaming is disabled")
     sub = _find_sub(request, req.subscriptionId, req.clientId)
     if not sub:
         raise HTTPException(status_code=404, detail="Subscription not found")

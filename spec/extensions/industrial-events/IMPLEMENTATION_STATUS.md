@@ -1,6 +1,6 @@
 # Industrial Events implementation status
 
-Updated: 2026-11-30
+Updated: 2026-12-02
 
 Target contract: unofficial v0.4.0
 
@@ -242,3 +242,18 @@ Migration 005 changes the event wire representation while both revisions adverti
 The final core verdict was **1.0 Compatible**, with zero advisory warnings. The Python run issued one warning. All eight existing mock scenarios and six profile regression tests passed. Edge exercised the profile selector, both verdicts, JSON download and rerun against the bundled core-only mock. The combined web run against the event server produced 60 core and 15 event results.
 
 **Portable checks passed** describes behavior observable through the API under the selected fixture. The report lists transaction ordering, restart durability, catalog administration, retention and authorization revocation as separate backend evidence. Their earlier provider-level results are recorded above. [Runner instructions](../../../conformance-tests/README.md#industrial-events-v040-profile)
+
+## Core acknowledgment coverage, build 8
+
+- [x] Observed a real update from the demo's synthetic source before each acknowledgment. In both runs, `SUB-07` acknowledged through sequence 1 and `SUB-13` cleared through sequence 2 with `lastSequenceNumber=-1`. The checks look for stale batches after acknowledgment.
+- [x] Verified the core SSE endpoint in both modes. With streaming enabled, the connection and stream takeover checks passed. With streaming disabled, `SUB-12` observed HTTP 501. Industrial Events streaming passed in both configurations.
+- [x] Exercised both configurations over trusted loopback HTTPS against disposable PostgreSQL with two authenticated test principals.
+
+| Configuration | Core passed | Core failed | Core warnings | Core skipped | Portable event checks |
+|---|---:|---:|---:|---:|---|
+| Core streaming enabled | 58 | 0 | 0 | 2 | 15 passed, 0 unverified |
+| Core streaming disabled | 57 | 0 | 0 | 3 | 15 passed, 0 unverified |
+
+Both core verdicts were **1.0 Compatible**. The enabled run skipped the disabled-stream check and the optional historical-value write. The disabled run skipped the two enabled-stream checks and that same optional write. The demo advertises historical-value writes as unsupported. Direct requests to `PUT /objects/history` returned HTTP 501 in both configurations.
+
+All eight reference mock scenarios and all eleven Node regression tests passed. The core FastAPI tests recorded 18 passes, one existing in-process SSE skip and one dependency deprecation warning.

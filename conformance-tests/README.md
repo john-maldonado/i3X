@@ -148,6 +148,8 @@ Operational notes:
 
 ## What exactly is tested?
 
+For core subscription acknowledgments, register objects with a changing synthetic value. `SUB-07` and `SUB-13` each poll for a nonempty batch up to the configured timeout. A quiet source produces a skip. With core streaming enabled, `SUB-09` and `SUB-14` exercise the stream. To exercise `SUB-12`, run the demo separately with `capabilities.subscribe.stream` set to `false` and verify HTTP 501. Core historical writes are optional and their availability is declared by `capabilities.update.history`.
+
 | Area | Tests | Notes |
 |---|---|---|
 | Transport & `/info` | CORE-01…06 | unauthenticated `/info`, capabilities matrix, gzip; advisories for plain HTTP or unverified TLS (insecure mode) and for accepting unauthenticated requests |

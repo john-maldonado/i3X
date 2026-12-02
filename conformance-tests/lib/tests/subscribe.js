@@ -12,6 +12,39 @@ function firstProblems(problems, n = 5) {
   return problems.slice(0, n).join('; ') + (problems.length > n ? ` (+${problems.length - n} more)` : '');
 }
 
+function syncBatchProblem(res) {
+  if (!okJson(res)) return httpProblem(res, 'POST /subscriptions/sync');
+  if (![200, 206].includes(res.status)) return 'Expected HTTP 200 or 206 for sync.';
+  const problems = V.successEnvelopeProblems(res.json);
+  if (problems.length) return firstProblems(problems);
+  if (!Array.isArray(res.json.result)) return 'Sync result must be an array of batches.';
+  for (const [i, batch] of res.json.result.entries()) {
+    const shape = V.validateShape('SyncBatch', batch, `$.result[${i}]`);
+    if (shape.length) return firstProblems(shape);
+    for (const [j, update] of batch.updates.entries()) {
+      const vqt = V.vqtProblems(update, `$.result[${i}].updates[${j}]`);
+      if (vqt.length) return firstProblems(vqt);
+    }
+  }
+}
+
+// On-change sources can be quiet at registration and again after an ACK.
+async function waitForPending(ctx) {
+  const deadline = performance.now() + ctx.config.timeoutMs;
+  const body = { clientId: ctx.clientId, subscriptionId: ctx.subscriptionId };
+  let remaining = ctx.config.timeoutMs;
+  do {
+    const res = await ctx.client.request('POST', '/subscriptions/sync', { body, timeout: remaining });
+    const problem = syncBatchProblem(res);
+    if (problem) return { outcome: fail(problem) };
+    if (res.json.result.some(batch => batch.updates.length)) return { batches: res.json.result };
+    remaining = Math.ceil(deadline - performance.now());
+    if (remaining > 0) await new Promise(resolve => setTimeout(resolve, Math.min(250, remaining)));
+    remaining = Math.ceil(deadline - performance.now());
+  } while (remaining > 0);
+  return { outcome: skip('No pending object update was observed within the configured timeout.', 'untestable') };
+}
+
 module.exports = [
   {
     id: 'SUB-01',
@@ -212,17 +245,8 @@ module.exports = [
       const res = await ctx.client.request('POST', '/subscriptions/sync', {
         body: { clientId: ctx.clientId, subscriptionId: ctx.subscriptionId }
       });
-      if (!okJson(res)) return fail(httpProblem(res, 'POST /subscriptions/sync'));
-      if (res.status !== 200 && res.status !== 206) return fail(`Expected HTTP 200 (or 206 after queue overflow), got ${res.status}.`);
-      const env = V.successEnvelopeProblems(res.json);
-      if (env.length) return fail(`POST /subscriptions/sync: ${firstProblems(env)}`);
-      if (!Array.isArray(res.json.result)) return fail('"result" must be an array of SyncBatch objects (empty when there are no updates).');
-      const problems = [];
-      res.json.result.forEach((batch, i) => {
-        problems.push(...V.validateShape('SyncBatch', batch, `$.result[${i}]`));
-        (batch.updates || []).forEach((u, j) => problems.push(...V.vqtProblems(u, `$.result[${i}].updates[${j}]`)));
-      });
-      if (problems.length) return fail(`Sync batches are malformed: ${firstProblems(problems)}.`);
+      const problem = syncBatchProblem(res);
+      if (problem) return fail(problem);
       ctx.firstSyncBatches = res.json.result;
       return pass(`${res.json.result.length} pending batch(es)`);
     }
@@ -243,18 +267,11 @@ module.exports = [
           await ctx.client.request('PUT', '/objects/value', {
             body: { updates: [{ elementId: id, value: { value: ctx.currentValues.get(id).value, quality: 'Good' } }] }
           });
-          await new Promise((r) => setTimeout(r, 500));
         }
       }
 
-      const first = await ctx.client.request('POST', '/subscriptions/sync', {
-        body: { clientId: ctx.clientId, subscriptionId: ctx.subscriptionId }
-      });
-      if (!okJson(first) || !Array.isArray(first.json.result)) return fail(httpProblem(first, 'POST /subscriptions/sync'));
-      const batches = first.json.result;
-      if (!batches.length) {
-        return skip('No updates were observed on the subscription (server may capture values only on change); acknowledgement semantics could not be exercised', 'untestable');
-      }
+      const { batches, outcome } = await waitForPending(ctx);
+      if (outcome) return outcome;
       const seqs = batches.map((b) => b.sequenceNumber);
       const strictlyIncreasing = seqs.every((s, i) => i === 0 || s > seqs[i - 1]);
       if (!strictlyIncreasing) return fail(`Batch sequence numbers are not strictly increasing: [${seqs.join(', ')}]. The server MUST provide an incrementing sequenceNumber.`);
@@ -262,7 +279,8 @@ module.exports = [
       const second = await ctx.client.request('POST', '/subscriptions/sync', {
         body: { clientId: ctx.clientId, subscriptionId: ctx.subscriptionId, lastSequenceNumber: last }
       });
-      if (!okJson(second) || !Array.isArray(second.json.result)) return fail(httpProblem(second, 'POST /subscriptions/sync (ack)'));
+      const problem = syncBatchProblem(second);
+      if (problem) return fail(problem);
       const stale = second.json.result.filter((b) => b.sequenceNumber <= last);
       if (stale.length) {
         return fail(
@@ -281,27 +299,19 @@ module.exports = [
     ref: 'sync',
     async run(ctx) {
       if (!ctx.subscriptionId || !ctx.firstSyncBatches) return skip('Sync did not succeed', 'blocked');
-      const first = await ctx.client.request('POST', '/subscriptions/sync', {
-        body: { clientId: ctx.clientId, subscriptionId: ctx.subscriptionId }
-      });
-      if (!okJson(first) || !Array.isArray(first.json.result)) return fail(httpProblem(first, 'POST /subscriptions/sync'));
-      if (!first.json.result.length) {
-        return skip('No pending updates were observed (server may capture values only on change); clearing the queue with lastSequenceNumber=-1 could not be exercised', 'untestable');
-      }
-      const maxSeen = Math.max(...first.json.result.map((b) => b.sequenceNumber));
+      const { batches, outcome } = await waitForPending(ctx);
+      if (outcome) return outcome;
+      const maxSeen = Math.max(...batches.map(b => b.sequenceNumber));
       const ackAll = await ctx.client.request('POST', '/subscriptions/sync', {
         body: { clientId: ctx.clientId, subscriptionId: ctx.subscriptionId, lastSequenceNumber: -1 }
       });
-      if (!okJson(ackAll) || !Array.isArray(ackAll.json.result)) {
-        return fail(
-          httpProblem(ackAll, 'POST /subscriptions/sync (lastSequenceNumber=-1)') +
-            ' — "Server MUST clear the queue if lastSequenceNumber=-1 is provided, acknowledging all pending updates".'
-        );
-      }
+      const ackProblem = syncBatchProblem(ackAll);
+      if (ackProblem) return fail(ackProblem);
       const next = await ctx.client.request('POST', '/subscriptions/sync', {
         body: { clientId: ctx.clientId, subscriptionId: ctx.subscriptionId }
       });
-      if (!okJson(next) || !Array.isArray(next.json.result)) return fail(httpProblem(next, 'POST /subscriptions/sync (after -1)'));
+      const nextProblem = syncBatchProblem(next);
+      if (nextProblem) return fail(nextProblem);
       const stale = [...ackAll.json.result, ...next.json.result].filter((b) => b.sequenceNumber <= maxSeen);
       if (stale.length) {
         return fail(
@@ -480,24 +490,23 @@ module.exports = [
       if (!caps) return skip('Capabilities unavailable', 'blocked');
       if (caps.stream) return skip('Streaming is declared supported — covered by SUB-09', 'untestable');
       // Need a live subscription to probe; create a throwaway one.
+      const clientId = ctx.clientId || `i3x-test-suite-probe-${crypto.randomUUID()}`;
       const create = await ctx.client.request('POST', '/subscriptions', {
-        body: { clientId: ctx.clientId || 'i3x-test-suite-probe', displayName: 'i3X Test Suite stream probe' }
+        body: { clientId, displayName: 'i3X Test Suite stream probe' }
       });
       if (!okJson(create) || !create.json.result) return skip('Could not create a probe subscription', 'blocked');
       const subId = create.json.result.subscriptionId;
-      const res = await ctx.client.request('POST', '/subscriptions/stream', {
-        body: { clientId: ctx.clientId || 'i3x-test-suite-probe', subscriptionId: subId }
-      });
-      await ctx.client.request('POST', '/subscriptions/delete', {
-        body: { clientId: ctx.clientId || 'i3x-test-suite-probe', subscriptionIds: [subId] }
-      });
-      if (res.ok && res.status >= 200 && res.status < 300 && (res.contentType || '').includes('text/event-stream')) {
-        return warn('capabilities.subscribe.stream is false but /subscriptions/stream opened an SSE stream — declare the capability so clients can use it.');
+      let response;
+      try {
+        response = await ctx.client.open('POST', '/subscriptions/stream', { body: { clientId, subscriptionId: subId } });
+        if (response.status === 501) return pass('Streaming is disabled and the server returned HTTP 501.');
+        return warn(`/subscriptions/stream returned ${response.status} for a declared-unsupported feature; expected HTTP 501.`);
+      } catch {
+        return skip('Could not observe the HTTP status of the disabled stream endpoint.', 'untestable');
+      } finally {
+        try { await response?.body?.cancel(); } catch { /* closing the probe stream */ }
+        await ctx.client.request('POST', '/subscriptions/delete', { body: { clientId, subscriptionIds: [subId] } });
       }
-      if (res.ok && res.status !== 501) {
-        return warn(`/subscriptions/stream returned ${res.status} for a declared-unsupported feature; servers should return 501 Not Implemented.`);
-      }
-      return pass();
     }
   }
 ];

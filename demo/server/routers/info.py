@@ -1,18 +1,10 @@
 from fastapi import APIRouter, Request
 from models import SuccessResponse, ServerInfo
-from .utils import success_response, BASE_ERROR_RESPONSES
+from .utils import capability_enabled, success_response, BASE_ERROR_RESPONSES
 
 info = APIRouter(prefix="", tags=["Info"])
 
 I3X_SPEC_VERSION = "1.0"
-
-
-def _capability(capabilities_config, group, name, default):
-    """Read a capability flag; a bare boolean for the group applies to all its flags."""
-    value = capabilities_config.get(group, {})
-    if isinstance(value, bool):
-        return value
-    return value.get(name, default)
 
 
 # RFC - Server Capabilities
@@ -32,14 +24,14 @@ def get_info(request: Request):
 
     capabilities = {
         "query": {
-            "history": _capability(capabilities_config, "query", "history", True),
+            "history": capability_enabled(capabilities_config, "query", "history", True),
         },
         "update": {
-            "current": _capability(capabilities_config, "update", "current", True),
-            "history": _capability(capabilities_config, "update", "history", False),
+            "current": capability_enabled(capabilities_config, "update", "current", True),
+            "history": capability_enabled(capabilities_config, "update", "history", False),
         },
         "subscribe": {
-            "stream": _capability(capabilities_config, "subscribe", "stream", True),
+            "stream": capability_enabled(capabilities_config, "subscribe", "stream", True),
         },
     }
     event_provider = getattr(request.app.state, "event_provider", None)

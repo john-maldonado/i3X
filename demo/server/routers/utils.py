@@ -3,6 +3,15 @@ from datetime import datetime, timezone
 from fastapi import Request
 from models import ErrorResponse
 
+
+def capability_enabled(capabilities_config, group, name, default):
+    """Read a capability flag; a bare boolean for the group applies to all its flags."""
+    value = capabilities_config.get(group, {})
+    if isinstance(value, bool):
+        return value
+    return value.get(name, default)
+
+
 # Shared response schema dicts for use in route decorators
 BASE_ERROR_RESPONSES = {
     "default": {"model": ErrorResponse, "description": "Error — see responseDetail.code for the HTTP status code (400, 401, 403, 404, 500, etc.)"},

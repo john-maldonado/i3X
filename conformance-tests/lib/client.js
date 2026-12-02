@@ -27,7 +27,7 @@ function makeClient({ baseUrl, auth, headers = {}, timeoutMs = 15000 } = {}) {
   const base = String(baseUrl || '').replace(/\/+$/, '');
   const authHeaders = buildAuthHeaders(auth);
 
-  async function request(method, path, { body, query, noAuth = false, accept } = {}) {
+  async function request(method, path, { body, query, noAuth = false, accept, timeout = timeoutMs } = {}) {
     let url = base + path;
     if (query) {
       const qs = new URLSearchParams();
@@ -47,7 +47,7 @@ function makeClient({ baseUrl, auth, headers = {}, timeoutMs = 15000 } = {}) {
         method,
         headers: reqHeaders,
         body: body === undefined ? undefined : JSON.stringify(body),
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: AbortSignal.timeout(timeout),
         redirect: 'follow'
       });
       const ms = Date.now() - started;
