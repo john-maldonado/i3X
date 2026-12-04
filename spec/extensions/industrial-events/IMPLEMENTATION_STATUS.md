@@ -275,3 +275,15 @@ Both runs used loopback HTTP (CORE-05 advisory). UPD-05 and SUB-12 check respons
 - [x] The independent Python OpenAPI, contract and live tests against the authenticated opt-in CLI mock recorded 95 passes, zero failures and zero skips. The OpenAPI validator emitted one deprecation warning.
 
 The fixture uses a fixed two-revision catalog, uniform access and unlimited retention. It exercises process-restart durability. Restricted policy, forced retention gaps, schema migrations and production transport remain covered separately in the provider validation above. [Mock operation and configuration](../../../conformance-tests/README.md#run-the-industrial-events-mock)
+
+### Explorer interoperability
+
+The same Explorer web build (`f2f23a2`) passed the following walkthrough in Microsoft Edge against the opt-in Node mock and the FastAPI demo with PostgreSQL 16.16. Both servers used revision `722dd7d` and fresh synthetic data stores. The browser used anonymous development access over a same-origin loopback API proxy.
+
+| Explorer action | Observed on both servers |
+|---|---|
+| Expand Mixer 1 and select the shared declaration | Exact-object discovery returned `conformance.mount.shared`. Its details showed mounts at both mixers. Its history was empty. |
+| Choose **Subscribe** from the declaration and create a live registration | Explorer prefilled the canonical declaration ID and opened an SSE stream. |
+| Publish `mixer-1:batch:2482` with `conformance.BatchCompleted` revision 2 | Explorer showed one pending delivery. The declaration history contained the same event ID, revision and payload, with the timestamp from the publication receipt. |
+| Disconnect before acknowledgment, reload Explorer, reconnect and sync | The original subscription returned the same event once. |
+| Choose **Acknowledge through event**, disconnect, reload, reconnect and sync again | The same registration returned an empty delivery array. |
