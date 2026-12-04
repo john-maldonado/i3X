@@ -253,13 +253,13 @@ function sendError(req, res, status, title, detail) {
   send(req, res, status, { success: false, responseDetail: { title, status, detail } });
 }
 
-function readJson(req) {
+function readJson(req, parse = JSON.parse, empty = '{}') {
   return new Promise((resolve) => {
     const chunks = [];
     req.on('data', (c) => chunks.push(c));
     req.on('end', () => {
       try {
-        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'));
+        resolve(parse(Buffer.concat(chunks).toString('utf8') || empty));
       } catch {
         resolve(null);
       }
@@ -692,8 +692,13 @@ function startMock(port = 8331, host = '0.0.0.0', options = {}) {
     });
   });
   if (events) {
+    const abortStart = err => {
+      events.close();
+      if (!server.listenerCount('error')) throw err;
+    };
+    server.once('error', abortStart);
+    server.once('listening', () => server.removeListener('error', abortStart));
     server.once('close', events.close);
-    server.once('error', events.close);
   }
   server.listen(port, host, () => {
     console.log(`i3X reference mock server listening on http://localhost:${server.address().port}/v1`);

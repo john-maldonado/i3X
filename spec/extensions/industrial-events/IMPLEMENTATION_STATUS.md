@@ -257,3 +257,21 @@ The final core verdict was **1.0 Compatible**, with zero advisory warnings. The 
 Both core verdicts were **1.0 Compatible**. The enabled run skipped the disabled-stream check and the optional historical-value write. The disabled run skipped the two enabled-stream checks and that same optional write. The demo advertises historical-value writes as unsupported. Direct requests to `PUT /objects/history` returned HTTP 501 in both configurations.
 
 All eight reference mock scenarios and all eleven Node regression tests passed. The core FastAPI tests recorded 18 passes, one existing in-process SSE skip and one dependency deprecation warning.
+
+## Node.js conformance mock, December 4, 2026
+
+- [x] Verified the original eight mock scenarios and eleven runner tests before implementation.
+- [x] Added a separate opt-in Industrial Events implementation to the Node mock, using the shared synthetic manufacturing fixtures and a single-writer local file store.
+- [x] Ran the build 8 CLI profile against both modes with event writes enabled and two distinct credentials available. The core-only mock accepted its primary credential, and the event mock accepted both.
+
+| Mock mode | Core verdict | Core pass / fail / warn / skip | Event pass / fail / omitted / unverified |
+|---|---|---|---|
+| Default core 1.0 | Full 1.0 Compliance | 57 / 0 / 1 / 2 | 0 / 0 / 15 / 0 |
+| Core 1.0 with Industrial Events | Full 1.0 Compliance | 57 / 0 / 1 / 2 | 15 / 0 / 0 / 0 |
+
+Both runs used loopback HTTP (CORE-05 advisory). UPD-05 and SUB-12 check responses for disabled features. Both mock modes enabled current and historical updates and core SSE, so those two checks skipped. The combined CLI returned exit 2 for the default mock's **Not advertised** result and exit 0 for the opt-in mock's **Portable checks passed** result.
+
+- [x] All eight Node self-test scenarios and all fifteen Node regression tests passed. Mock-specific checks covered concurrent idempotent publication, atomic acknowledgment rejection, durable registration progress, cursor purpose, timestamp precision and retry after forcibly terminating the writer process.
+- [x] The independent Python OpenAPI, contract and live tests against the authenticated opt-in CLI mock recorded 95 passes, zero failures and zero skips. The OpenAPI validator emitted one deprecation warning.
+
+The fixture uses a fixed two-revision catalog, uniform access and unlimited retention. It exercises process-restart durability. Restricted policy, forced retention gaps, schema migrations and production transport remain covered separately in the provider validation above. [Mock operation and configuration](../../../conformance-tests/README.md#run-the-industrial-events-mock)

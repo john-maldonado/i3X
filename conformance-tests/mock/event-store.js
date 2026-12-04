@@ -6,19 +6,40 @@ const { randomUUID } = require('node:crypto');
 const { isDeepStrictEqual } = require('node:util');
 const { eventTypes } = require('../industrial-events/fixtures.json');
 
+function claimWriter(lock) {
+  const claim = () => fs.writeFileSync(lock, String(process.pid), { flag: 'wx', mode: 0o600 });
+  try { claim(); return; } catch (err) { if (err.code !== 'EEXIST') throw err; }
+
+  // Serialize stale-lock recovery. A competing fresh writer may still win
+  // the exclusive create below, but a second reclaimer cannot unlink it.
+  const recovery = lock + '.recovery';
+  const busy = () => new Error('Event store already locked: ' + lock);
+  try { fs.writeFileSync(recovery, String(process.pid), { flag: 'wx', mode: 0o600 }); }
+  catch (err) { if (err.code === 'EEXIST') throw busy(); throw err; }
+  try {
+    let pid;
+    try { pid = Number(fs.readFileSync(lock, 'utf8')); }
+    catch (err) { if (err.code !== 'ENOENT') throw err; }
+    if (pid !== undefined) {
+      if (!Number.isSafeInteger(pid) || pid < 1) throw busy();
+      let alive = true;
+      try { process.kill(pid, 0); }
+      catch (err) { if (err.code !== 'ESRCH') throw err; alive = false; }
+      if (alive) throw busy();
+      fs.unlinkSync(lock);
+    }
+    claim();
+  } finally { fs.unlinkSync(recovery); }
+}
+
 // Small single-writer fixture store. A request changes a private copy and only
 // makes it visible after the replacement file has been flushed and installed.
 function openStore(filename) {
   const file = path.resolve(filename);
   const dir = path.dirname(file);
-  fs.mkdirSync(dir, { recursive: true });
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const lock = file + '.lock';
-  try {
-    fs.writeFileSync(lock, String(process.pid), { flag: 'wx', mode: 0o600 });
-  } catch (err) {
-    if (err.code !== 'EEXIST') throw err;
-    throw new Error('Event store already locked: ' + lock + '. Verify the previous mock has stopped before recovering its lock.');
-  }
+  claimWriter(lock);
   let state;
   let healthy = true;
   let closed = false;

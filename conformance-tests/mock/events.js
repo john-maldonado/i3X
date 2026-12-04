@@ -11,6 +11,14 @@ const capabilities = { version: '0.4.0', declarations: true, publish: true, payl
 const root = '/eventsubscriptions';
 const routes = new Map(actions.map(action => [action === 'create' ? root : root + '/' + action, action]));
 
+function parseEventBody(text) {
+  return JSON.parse(text, (_, value) => {
+    // Reject numeric overflow before it can serialize as null in the store.
+    if (typeof value === 'number' && !Number.isFinite(value)) throw new RangeError('Number out of range.');
+    return value === 0 ? 0 : value;
+  });
+}
+
 function openEvents(file, objectIds, send, readJson) {
   const store = openStore(file);
   const streams = new Map();
@@ -113,7 +121,7 @@ function openEvents(file, objectIds, send, readJson) {
           demand(result, 'NOT_FOUND', 'Occurrence not found.', 404);
         }
       } else {
-        const body = await readJson(req);
+        const body = await readJson(req, parseEventBody, '');
         if (path === '/events') result = store.transaction(state => publish(state, body, objectIds));
         else if (path === '/events/query') result = query(body, owner);
         else {

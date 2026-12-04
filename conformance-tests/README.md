@@ -119,6 +119,28 @@ i3x-test run http://localhost:8331/v1
 
 It can also simulate spec violations to exercise the failure reporting (`MOCK_BREAK=reverseof,nullgood,nogzip,badbulk,noclearall,nosinglestream,noscope`), require auth (`MOCK_TOKEN=secret`), answer error messages in German (`MOCK_LOCALE=de`, still *Full 1.0 Compliance*), omit optional features (`MOCK_BREAK=omit-updates` → *1.0 Compatible*), or serve a primitive-only type registry (`MOCK_BREAK=primitive` → *Immature Type System*).
 
+### Run the Industrial Events mock
+
+From `conformance-tests`, start a second mock on a different port to keep the core-only target available.
+
+```sh
+npm run mock -- --industrial-events -p 8332
+```
+
+Run the combined profile against the second mock from another terminal.
+
+```sh
+node bin/i3x-test.js run http://localhost:8332/v1 --profile industrial-events --event-writes
+```
+
+The opt-in mock advertises all six v0.4.0 features at `GET /v1/info`. It serves two integer revisions of `conformance.BatchCompleted` and a synthetic cell with two mixers. For example, `GET /v1/eventdeclarations?relatedElementId=conformance.mount.mixer1` returns its mounted declarations before any publication. Use `POST /v1/events` to publish occurrences and the history, sync or SSE endpoints to consume them.
+
+For the two isolation checks, supply distinct bearer credentials through `MOCK_TOKEN` and `MOCK_OTHER_TOKEN` in the server environment. Supply the matching values through `I3X_TEST_TOKEN` and `I3X_TEST_OTHER_TOKEN` in the runner environment. Both principals can read the same fixtures and own separate subscriptions and cursors. The mock identifies accounts by credential fingerprint, so replacing a token starts a new identity. With no credentials set, the development mock uses a single anonymous identity. Running `npm test` exercises both modes with disposable stores and generated credentials.
+
+By default the event store lives at `.i3x-mock/events.json` under the launch directory. Select another local file with `--events-store <file>` or `MOCK_EVENTS_STORE`. Each accepted change is flushed and atomically replaces the file. Restart with the same store and credentials to retain occurrences, receipts, registrations and acknowledgments. One process at a time owns the store. After a process dies the next launch can recover its writer lock. If ownership cannot be established, check the PID in the adjacent lock file and verify all users of that store have stopped before manually clearing an abandoned lock.
+
+The mock retains all accepted events, uses a fixed schema catalog and rewrites the file on each change. Use a fresh file for each disposable run. Historical page cursors expire after ten minutes or a restart. Consumption cursors remain valid across restarts. The core-only command `npm run mock` opens no event store.
+
 ## Deploying the public instance
 
 The web version is a single self-contained Node process (static UI + an SSE endpoint that runs the suite server-side, avoiding browser CORS restrictions against target servers):
@@ -163,7 +185,7 @@ Normative sources: the [Implementation Guide](../spec/IMPLEMENTATION_GUIDE.md) a
 ## Development
 
 ```bash
-npm test     # self-test: runs the suite against the mock in 7 configurations
+npm test     # core scenarios, opt-in event conformance, runner regressions and restart tests
              # (compliant, updates-omitted, primitive types, broken, broken
              # subscriptions, auth ok, auth wrong) and asserts each verdict
 ```
