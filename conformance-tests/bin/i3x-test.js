@@ -12,7 +12,12 @@ const USAGE = `${SUITE_NAME} (${VERSION_BADGE})
 Usage:
   i3x-test run <endpoint> [options]   Run the suite against a server
   i3x-test serve [-p PORT]            Launch the web UI locally (default port 8330)
-  i3x-test mock [-p PORT]             Run the built-in compliant reference server (default port 8331)
+  i3x-test mock [-p PORT] [--industrial-events]   Run the core 1.0 mock (default port 8331)
+
+Mock options:
+  --industrial-events        Enable Industrial Events v0.4.0 and its manufacturing fixtures.
+  --events-store <file>      Persistent fixture store (default .i3x-mock/events.json).
+                             MOCK_EVENTS_STORE can also supply the file path.
 
 Run options:
   --profile industrial-events  Run the v0.4 event checks alongside core 1.0
@@ -231,7 +236,18 @@ async function main() {
   }
   if (cmd === 'mock') {
     const { startMock } = require('../mock/server');
-    return startMock(parsePort(rest, 8331));
+    const industrialEvents = rest.includes('--industrial-events');
+    const i = rest.indexOf('--events-store');
+    const store = i >= 0 ? rest[i + 1] : undefined;
+    if (i >= 0 && (!industrialEvents || !store || store.startsWith('-'))) {
+      throw new Error('--events-store requires --industrial-events and a file path.');
+    }
+    const server = startMock(parsePort(rest, 8331), '0.0.0.0', { industrialEvents, store });
+    if (industrialEvents) {
+      // Store commits run synchronously. The exit hook releases its writer lock.
+      for (const sig of ['SIGINT', 'SIGTERM']) process.once(sig, () => process.exit(0));
+    }
+    return server;
   }
   process.stdout.write(USAGE);
   process.exit(cmd && cmd !== '-h' && cmd !== '--help' ? 1 : 0);

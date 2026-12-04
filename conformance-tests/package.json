@@ -11,7 +11,7 @@
     "start": "node bin/i3x-test.js serve",
     "serve": "node bin/i3x-test.js serve",
     "mock": "node bin/i3x-test.js mock",
-    "test": "node test/selftest.js && node --test test/industrial-events.js test/core-subscriptions.js"
+    "test": "node test/selftest.js && node --test test/industrial-events.js test/core-subscriptions.js test/mock-events.js"
   },
   "engines": {
     "node": ">=18.17"

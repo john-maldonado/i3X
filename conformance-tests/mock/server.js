@@ -25,6 +25,7 @@
 const http = require('node:http');
 const zlib = require('node:zlib');
 const crypto = require('node:crypto');
+const path = require('node:path');
 
 const BREAK = new Set(String(process.env.MOCK_BREAK || '').split(',').map((s) => s.trim()).filter(Boolean));
 const TOKEN = process.env.MOCK_TOKEN || null;
@@ -154,9 +155,7 @@ const OBJECTS = [
   }
 ];
 
-const typesById = new Map(OBJECT_TYPES.map((t) => [t.elementId, t]));
 const relById = new Map(RELATIONSHIP_TYPES.map((r) => [r.elementId, r]));
-const objectsById = new Map(OBJECTS.map((o) => [o.elementId, o]));
 
 // current values
 const VALUES = new Map([
@@ -170,17 +169,31 @@ const VALUES = new Map([
 ]);
 if (BREAK.has('nullgood')) VALUES.set('pump-101-state', { value: null, quality: 'Good', timestamp: nowIso() });
 
-// seeded history: three hourly points per element
-const HISTORY = new Map();
-for (const [id, vqt] of VALUES) {
-  HISTORY.set(
-    id,
-    [3, 2, 1].map((h) => ({ value: vqt.value, quality: vqt.quality, timestamp: isoAgo(h * 3600 * 1000) }))
-  );
+function createModel(eventsEnabled) {
+  const namespaces = [...NAMESPACES], types = [...OBJECT_TYPES], objects = [...OBJECTS];
+  const values = structuredClone(VALUES);
+  if (eventsEnabled) {
+    const { eventTypes, hierarchyMounting: mounts } = require('../industrial-events/fixtures.json');
+    const namespaceUri = eventTypes[0].namespaceUri;
+    namespaces.push({ uri: namespaceUri, displayName: 'Conformance Manufacturing' });
+    types.push({ elementId: mounts.objectTypeId, namespaceUri, displayName: 'Mixer', sourceTypeId: 'Mixer',
+      version: '1.0.0', schema: { type: 'object', properties: { status: { type: 'string' } } } });
+    for (const o of mounts.objects) {
+      const children = mounts.objects.filter(c => c.parentElementId === o.elementId).map(c => c.elementId);
+      objects.push({ elementId: o.elementId, displayName: o.elementId.split('.').at(-1),
+        typeElementId: o.typeElementId || 'work-center-type', parentId: o.parentElementId ?? null,
+        isComposition: false, isExtended: false, description: 'Synthetic manufacturing fixture.',
+        relationships: { ...(children.length && { HasChildren: children }), ...(o.parentElementId && { HasParent: [o.parentElementId] }) } });
+      values.set(o.elementId, { value: { status: 'running' }, quality: 'Good', timestamp: nowIso() });
+    }
+  }
+  const history = new Map();
+  for (const [id, vqt] of values) {
+    history.set(id, [3, 2, 1].map(h => ({ ...vqt, timestamp: isoAgo(h * 3600 * 1000) })));
+  }
+  return { NAMESPACES: namespaces, OBJECT_TYPES: types, OBJECTS: objects, VALUES: values, HISTORY: history,
+    typesById: new Map(types.map(t => [t.elementId, t])), objectsById: new Map(objects.map(o => [o.elementId, o])) };
 }
-
-// subscriptions
-const SUBSCRIPTIONS = new Map(); // id -> {clientId, displayName, monitored: Map, batches: [], nextSeq, streamRes}
 
 // ------------------------------------------------------------------ plumbing
 
@@ -263,7 +276,7 @@ function bulk(items) {
   return { success: results.every((r) => r.success), results };
 }
 
-function objectResponse(o, includeMetadata) {
+function objectResponse(typesById, o, includeMetadata) {
   const base = {
     elementId: o.elementId,
     displayName: o.displayName,
@@ -288,7 +301,7 @@ function typeResponse(t) {
   return { ...t, schema: schemaFor(t.schema) };
 }
 
-function componentIds(id, depthBudget) {
+function componentIds(objectsById, id, depthBudget) {
   // Flat map of all HasComponent descendants reachable within the budget.
   const out = [];
   const walk = (elementId, remaining) => {
@@ -304,7 +317,7 @@ function componentIds(id, depthBudget) {
   return out;
 }
 
-function stageBatch(sub) {
+function stageBatch(VALUES, sub) {
   if (!sub.monitored.size) return;
   const updates = [];
   for (const elementId of sub.monitored.keys()) {
@@ -321,8 +334,8 @@ function clientIdMissing(body) {
   return !BREAK.has('noscope') && !(body && typeof body.clientId === 'string' && body.clientId);
 }
 
-function ownedSub(body, id) {
-  const sub = SUBSCRIPTIONS.get(id);
+function ownedSub(subscriptions, body, id) {
+  const sub = subscriptions.get(id);
   if (!sub) return null;
   if (BREAK.has('noscope')) return sub;
   return sub.clientId === body.clientId ? sub : null;
@@ -330,7 +343,7 @@ function ownedSub(body, id) {
 
 // ------------------------------------------------------------------- handlers
 
-const routes = {
+const createRoutes = ({ NAMESPACES, OBJECT_TYPES, OBJECTS, VALUES, HISTORY, typesById, objectsById }, SUBSCRIPTIONS, events) => ({
   'GET /info': (req, res) => {
     send(req, res, 200, {
       success: true,
@@ -341,7 +354,8 @@ const routes = {
         capabilities: {
           query: { history: true },
           update: BREAK.has('omit-updates') ? { current: false, history: false } : { current: true, history: true },
-          subscribe: { stream: true }
+          subscribe: { stream: true },
+          ...(events && { events })
         }
       }
     });
@@ -389,7 +403,7 @@ const routes = {
     let list = OBJECTS;
     if (typeId) list = list.filter((o) => o.typeElementId === typeId);
     if (root === 'true') list = list.filter((o) => o.parentId === null);
-    send(req, res, 200, { success: true, result: list.map((o) => objectResponse(o, includeMetadata)) });
+    send(req, res, 200, { success: true, result: list.map((o) => objectResponse(typesById, o, includeMetadata)) });
   },
 
   'POST /objects/list': async (req, res) => {
@@ -398,7 +412,7 @@ const routes = {
     send(req, res, 200, bulk(body.elementIds.map((id) => {
       const o = objectsById.get(id);
       return o
-        ? { success: true, elementId: id, result: objectResponse(o, body.includeMetadata === true) }
+        ? { success: true, elementId: id, result: objectResponse(typesById, o, body.includeMetadata === true) }
         : { success: false, elementId: id, responseDetail: { title: 'Not Found', status: 404, detail: `Element not found: ${id}` } };
     })));
   },
@@ -414,7 +428,7 @@ const routes = {
         if (body.relationshipType && relType !== body.relationshipType) continue;
         for (const target of targets) {
           const t = objectsById.get(target);
-          if (t) edges.push({ sourceRelationship: relType, object: objectResponse(t, body.includeMetadata === true) });
+          if (t) edges.push({ sourceRelationship: relType, object: objectResponse(typesById, t, body.includeMetadata === true) });
         }
       }
       return { success: true, elementId: id, result: edges };
@@ -433,7 +447,7 @@ const routes = {
       if (o.isComposition && maxDepth !== 1) {
         const budget = maxDepth === 0 ? -1 : maxDepth - 1;
         const components = {};
-        for (const childId of componentIds(id, budget)) {
+        for (const childId of componentIds(objectsById, id, budget)) {
           const cv = VALUES.get(childId);
           if (cv) components[childId] = { value: cv.value, quality: cv.quality, timestamp: cv.timestamp };
         }
@@ -530,7 +544,7 @@ const routes = {
     if (clientIdMissing(body)) return sendError(req, res, 400, 'Bad Request', 'clientId is required');
     if (!body || !Array.isArray(body.subscriptionIds)) return sendError(req, res, 400, 'Bad Request', 'subscriptionIds array is required');
     send(req, res, 200, bulk(body.subscriptionIds.map((id) => {
-      const sub = ownedSub(body, id);
+      const sub = ownedSub(SUBSCRIPTIONS, body, id);
       if (!sub) {
         return { success: false, subscriptionId: id, responseDetail: { title: 'Not Found', status: 404, detail: `Subscription not found: ${id}` } };
       }
@@ -551,7 +565,7 @@ const routes = {
     if (clientIdMissing(body)) return sendError(req, res, 400, 'Bad Request', 'clientId is required');
     if (!body || !Array.isArray(body.subscriptionIds)) return sendError(req, res, 400, 'Bad Request', 'subscriptionIds array is required');
     send(req, res, 200, bulk(body.subscriptionIds.map((id) => {
-      const sub = ownedSub(body, id);
+      const sub = ownedSub(SUBSCRIPTIONS, body, id);
       if (!sub) {
         return { success: false, subscriptionId: id, responseDetail: { title: 'Not Found', status: 404, detail: `Subscription not found: ${id}` } };
       }
@@ -569,7 +583,7 @@ const routes = {
     if (!body || !body.subscriptionId || !Array.isArray(body.elementIds)) {
       return sendError(req, res, 400, 'Bad Request', 'subscriptionId and elementIds are required');
     }
-    const sub = ownedSub(body, body.subscriptionId);
+    const sub = ownedSub(SUBSCRIPTIONS, body, body.subscriptionId);
     if (!sub) return sendError(req, res, 404, 'Not Found', `Subscription not found: ${body.subscriptionId}`);
     send(req, res, 200, bulk(body.elementIds.map((id) => {
       if (!objectsById.has(id)) {
@@ -586,7 +600,7 @@ const routes = {
     if (!body || !body.subscriptionId || !Array.isArray(body.elementIds)) {
       return sendError(req, res, 400, 'Bad Request', 'subscriptionId and elementIds are required');
     }
-    const sub = ownedSub(body, body.subscriptionId);
+    const sub = ownedSub(SUBSCRIPTIONS, body, body.subscriptionId);
     if (!sub) return sendError(req, res, 404, 'Not Found', `Subscription not found: ${body.subscriptionId}`);
     send(req, res, 200, bulk(body.elementIds.map((id) => {
       if (!sub.monitored.has(id)) {
@@ -601,7 +615,7 @@ const routes = {
     const body = await readJson(req);
     if (clientIdMissing(body)) return sendError(req, res, 400, 'Bad Request', 'clientId is required');
     if (!body || !body.subscriptionId) return sendError(req, res, 400, 'Bad Request', 'subscriptionId is required');
-    const sub = ownedSub(body, body.subscriptionId);
+    const sub = ownedSub(SUBSCRIPTIONS, body, body.subscriptionId);
     if (!sub) {
       return sendError(req, res, 404, 'Not Found', `Subscription not found: ${body.subscriptionId}`);
     }
@@ -610,7 +624,7 @@ const routes = {
     if (last === -1 && !BREAK.has('noclearall')) sub.batches = [];
     else if (typeof last === 'number' && last >= 0) sub.batches = sub.batches.filter((b) => b.sequenceNumber > last);
     // Poll-style capture: stage the latest values of monitored objects as a new batch.
-    stageBatch(sub);
+    stageBatch(VALUES, sub);
     send(req, res, 200, { success: true, result: sub.batches });
   },
 
@@ -618,7 +632,7 @@ const routes = {
     const body = await readJson(req);
     if (clientIdMissing(body)) return sendError(req, res, 400, 'Bad Request', 'clientId is required');
     if (!body || !body.subscriptionId) return sendError(req, res, 400, 'Bad Request', 'subscriptionId is required');
-    const sub = ownedSub(body, body.subscriptionId);
+    const sub = ownedSub(SUBSCRIPTIONS, body, body.subscriptionId);
     if (!sub) {
       return sendError(req, res, 404, 'Not Found', `Subscription not found: ${body.subscriptionId}`);
     }
@@ -642,30 +656,49 @@ const routes = {
       if (sub.streamRes === res) sub.streamRes = null;
     });
   }
-};
+});
 
 // --------------------------------------------------------------------- server
 
-function startMock(port = 8331, host = '0.0.0.0') {
+function startMock(port = 8331, host = '0.0.0.0', options = {}) {
+  const enabled = options.industrialEvents === true;
+  const model = createModel(enabled);
+  const extension = enabled && require('./events');
+  const primary = options.token ?? TOKEN;
+  const other = enabled && (options.otherToken ?? process.env.MOCK_OTHER_TOKEN);
+  if (other && (!primary || primary === other)) throw new Error('Configure two distinct mock bearer tokens.');
+  const accounts = new Map();
+  for (const token of [primary, other].filter(Boolean)) {
+    accounts.set('Bearer ' + token, crypto.createHash('sha256').update(token).digest('hex'));
+  }
+  const events = enabled && extension.openEvents(options.store ?? process.env.MOCK_EVENTS_STORE ??
+    path.join('.i3x-mock', 'events.json'), model.objectsById, send, readJson);
+  // Core subscriptions are private to their account. Both accounts see the same object data.
+  const core = new Map(['anonymous', ...accounts.values()].map(owner =>
+    [owner, createRoutes(model, new Map(), extension.capabilities)]));
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://localhost');
     if (!url.pathname.startsWith('/v1/')) {
       return sendError(req, res, 404, 'Not Found', `Unknown path ${url.pathname} — endpoints are prefixed with /v1`);
     }
     const route = `${req.method} ${url.pathname.slice(3)}`;
-    const handler = routes[route];
+    const owner = primary ? accounts.get(req.headers.authorization) : 'anonymous';
+    if (events && events.handles(req.method, url.pathname.slice(3))) return events.handle(req, res, url, owner);
+    const handler = core.get(owner ?? 'anonymous')[route];
     if (!handler) return sendError(req, res, 404, 'Not Found', `No such endpoint: ${route}`);
-    if (TOKEN && route !== 'GET /info') {
-      const got = String(req.headers.authorization || '');
-      if (got !== `Bearer ${TOKEN}`) return sendError(req, res, 401, 'Unauthorized', 'Missing or invalid bearer token');
-    }
+    if (!owner && route !== 'GET /info') return sendError(req, res, 401, 'Unauthorized', 'Missing or invalid bearer token');
     Promise.resolve(handler(req, res, url)).catch((e) => {
       if (!res.headersSent) sendError(req, res, 500, 'Internal Server Error', e.message);
     });
   });
+  if (events) {
+    server.once('close', events.close);
+    server.once('error', events.close);
+  }
   server.listen(port, host, () => {
-    console.log(`i3X reference mock server listening on http://localhost:${port}/v1`);
-    if (TOKEN) console.log('  auth: Bearer token required (MOCK_TOKEN)');
+    console.log(`i3X reference mock server listening on http://localhost:${server.address().port}/v1`);
+    if (enabled) console.log('  Industrial Events v0.4.0 enabled');
+    if (primary) console.log('  auth: Bearer token required');
     if (BREAK.size) console.log(`  deliberate spec violations: ${[...BREAK].join(', ')}`);
   });
   return server;

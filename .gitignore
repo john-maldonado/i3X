@@ -74,6 +74,7 @@ ehthumbs.db
 *.log
 
 # Database
+.i3x-mock/
 *.db
 *.sqlite3
 prototypes/python3/server/.claude/settings.local.json
